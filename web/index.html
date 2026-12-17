@@ -24,6 +24,97 @@
       html.dark {
         background: oklch(0.178 0.003 270);
       }
+      /* The window's chrome until the app has rendered (App.solid.tsx removes it once ready): title bar, status line, nothing
+         live. Values copy the theme tokens in src/index.css, which has not loaded yet. */
+      #startup {
+        --page: oklch(0.985 0.002 270);
+        --bar: oklch(0.965 0.003 270);
+        --line: oklch(0.9 0.005 270 / 0.7);
+        --brand: oklch(0.52 0.18 300);
+        --muted: oklch(0.5 0.012 270);
+        position: fixed;
+        inset: 0;
+        z-index: 2147483646;
+        display: flex;
+        flex-direction: column;
+        background: var(--page);
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+          env(safe-area-inset-left);
+        font:
+          0.875rem/1.4 'Inter Variable',
+          Inter,
+          ui-sans-serif,
+          system-ui,
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+        cursor: default;
+        user-select: none;
+      }
+      html.dark #startup {
+        --page: oklch(0.178 0.003 270);
+        --bar: oklch(0.165 0.003 270);
+        --line: oklch(0.275 0.005 270 / 0.7);
+        --brand: oklch(0.75 0.13 300);
+        --muted: oklch(0.64 0.01 270);
+      }
+      #startup > header,
+      #startup > footer {
+        flex: none;
+        background: var(--bar);
+      }
+      #startup > header {
+        display: flex;
+        align-items: center;
+        height: 36px;
+        padding-left: 18px;
+        border-bottom: 1px solid var(--line);
+        box-sizing: border-box;
+        color: var(--brand);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.28em;
+      }
+      #startup > footer {
+        height: 28px;
+        border-top: 1px solid var(--line);
+        box-sizing: border-box;
+      }
+      #startup > main {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 24px;
+        text-align: center;
+      }
+      #startup-status {
+        margin: 0;
+        color: var(--muted);
+        animation: startup-late 150ms ease-out 1s backwards;
+      }
+      @keyframes startup-late {
+        from {
+          opacity: 0;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #startup-status {
+          animation: none;
+        }
+      }
+      @media (width < 45rem) {
+        #startup > header {
+          height: 44px;
+          padding-left: 16px;
+        }
+      }
+      #startup.embedded > header,
+      #startup.embedded > footer {
+        display: none;
+      }
+      #startup.embedded #startup-status {
+        animation: none;
+      }
     </style>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <script>
@@ -34,6 +125,19 @@
     </script>
   </head>
   <body>
+    <div id="startup" aria-busy="true">
+      <header aria-hidden="true">ULTIMATE</header>
+      <main><p id="startup-status" role="status">Starting…</p></main>
+      <footer></footer>
+    </div>
+    <script>
+      // Embedded views (ShowMe, an iframe without ?shell) have no window chrome of their own: App.solid.tsx `embedded`.
+      {
+        const query = new URLSearchParams(location.search)
+        if ((window.top !== window && !query.has('shell')) || query.has('showme'))
+          document.getElementById('startup').classList.add('embedded')
+      }
+    </script>
     <div id="app"></div>
     <script>
       // A reload paints the page as it last looked until the app has rendered again (web/src/sdk/resume.ts).
