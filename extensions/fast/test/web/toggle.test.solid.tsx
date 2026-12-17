@@ -240,9 +240,9 @@ it('toggles the machine-wide setting without changing saved model or family choi
   expect(toggle()).toMatchObject({ checked: true, disabled: true })
   expect(control('Fast mode for this family')).toMatchObject({ checked: true, disabled: true })
   expect(page.textContent).toContain('Saved individual choices resume when off')
-  expect(page.textContent).toContain('up to 2.5× included usage')
-  expect(page.textContent).toContain('typically 2× Standard pricing for supported API models')
-  expect(page.textContent).toContain('Availability and rates depend on the model and plan')
+  expect(page.textContent).toContain('2.5× included Codex usage')
+  expect(page.textContent).toContain('2× Standard API pricing')
+  expect(page.textContent).toContain('vary by model and plan')
   expect(
     (await agent.act({ steps: [{ ref: global().ref, action: 'setChecked', args: [false] }] })).ok,
   ).toBe(true)
