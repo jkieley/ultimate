@@ -33,3 +33,16 @@ it('goes to the page’s own host on the Tailscale port from a tailnet page, and
   expect(target(unpublished, tailnet)).toBeUndefined()
   expect([shownPort(published, tailnet), shownPort(unpublished, tailnet)]).toEqual([':4752', '—'])
 })
+
+it('preserves the app hostname for canonical local HTTP targets without rewriting explicit or remote hosts', () => {
+  for (const hostname of ['127.0.0.1', 'localhost', 'ultimate.localhost']) {
+    const page = { hostname, protocol: 'http:' }
+    expect(target(unpublished, page)).toBe(`http://${hostname}:4750/?conversation=`)
+    expect(target({ ...unpublished, url: 'http://other.localhost:4750' }, page)).toBe(
+      'http://other.localhost:4750/?conversation=',
+    )
+    expect(target({ ...unpublished, machine: 'remote' }, page)).toBe(
+      'http://127.0.0.1:4750/?conversation=',
+    )
+  }
+})

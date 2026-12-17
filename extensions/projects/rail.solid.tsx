@@ -1,5 +1,15 @@
 import { Pin, PinOff } from '@lucide/solid'
-import { action, createMemo, createOptimistic, createSignal, For, onSettled, Show } from 'solid-js'
+import {
+  action,
+  createEffect,
+  createMemo,
+  createOptimistic,
+  createSignal,
+  For,
+  onCleanup,
+  onSettled,
+  Show,
+} from 'solid-js'
 import type { ComponentProps } from 'solid-js'
 import { Button } from '@/components/ui/button.solid.tsx'
 import { Toggle } from '@/components/ui/toggle.solid.tsx'
@@ -20,6 +30,7 @@ import {
 import { debounce } from '../../lib/timers.shared.ts'
 import { ProjectSwatch, RepoLabel, stemOf } from '../sidebar/ui.solid.tsx'
 import { shownPort, target } from './links.web.ts'
+import { projectWarming, warmingTarget } from './warming.web.ts'
 import { calmLine, problemLine } from './stats.web.ts'
 import { ListAction, PinAction } from './refs.ts'
 import type { RunningProject } from './refs.ts'
@@ -354,6 +365,12 @@ function Row(props: {
   gap: boolean
   family: readonly string[]
 }) {
+  const intent = {}
+  const warmHref = createMemo(() => warmingTarget(props.project, location))
+  onCleanup(() => projectWarming.leave(intent))
+  createEffect(warmHref, () => {
+    projectWarming.leave(intent)
+  })
   const here = () => props.project.current
   const pending = () => opening() === props.project.url
   const busy = () => (props.project.busy ?? 0) > 0
@@ -396,8 +413,16 @@ function Row(props: {
       )}
       data-project={props.project.name}
       disabled={!href()}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== 'touch') projectWarming.intent(intent, warmHref())
+      }}
+      onPointerLeave={() => projectWarming.leave(intent)}
       onClick={(event) => {
-        if (href() && opensHere(event)) open(props.project.url)
+        const link = href()
+        if (link && opensHere(event)) {
+          projectWarming.navigate(link)
+          open(props.project.url)
+        }
       }}
       render={render}
       size={null}
