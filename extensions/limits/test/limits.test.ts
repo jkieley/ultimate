@@ -11,7 +11,9 @@ import {
 } from '@earendil-works/pi-durable'
 import type { Extension } from '@earendil-works/pi-durable'
 import { afterEach, expect, it, vi } from 'vitest'
-import { until } from '../../../test/helpers.ts'
+import { temp, until } from '../../../test/helpers.ts'
+import { updateSettings, userSettingsPath } from '../../../lib/settings.ts'
+import { fetchFireworks } from '../fireworks.ts'
 import { claudeReading, codexReading } from '../readings.ts'
 import limits, { apply, docs, fetchCodex } from '../server.ts'
 import type { LimitsState } from '../refs.ts'
@@ -97,7 +99,13 @@ it('keeps the last Codex windows when a refresh fails, and never stores provider
   expect(logged.join('\n')).not.toContain('secret')
 })
 
-async function launch(storage = new MemoryStorage(), codex = false, seed?: LimitsState) {
+async function launch(
+  storage = new MemoryStorage(),
+  codex = false,
+  seed?: LimitsState,
+  fireworks = false,
+  userHome = '',
+) {
   const models = createModels()
   const faux = fauxProvider({ provider: 'claude-code' })
   models.setProvider(faux.provider)
@@ -106,12 +114,19 @@ async function launch(storage = new MemoryStorage(), codex = false, seed?: Limit
   let harness!: Harness
   const openers: (() => Promise<void>)[] = []
   const host = {
+    userHome: userHome || (await temp()),
     harness: () => harness,
     onOpen: (opener: () => Promise<void>) => void openers.push(opener),
     modelRuntime: {
-      getProviderAuthStatus: () => ({ configured: codex }),
+      getProviderAuthStatus: (provider: string) => ({
+        configured: provider === 'fireworks' ? fireworks : provider === 'openai-codex' && codex,
+      }),
       isUsingOAuth: () => codex,
-      getAuth: async () => ({ auth: { apiKey: 'header.eyJ4IjoxfQ.signature' } }),
+      ...fireworksRuntime,
+      getAuth: async (provider: string) =>
+        provider === 'fireworks'
+          ? fireworksRuntime.getAuth()
+          : { auth: { apiKey: 'header.eyJ4IjoxfQ.signature' } },
     },
   } as unknown as Parameters<typeof limits>[0]
   const extension = limits(host) as Extension
@@ -146,6 +161,74 @@ it('a failed Codex request is not repeated by a reopen within 10 minutes', async
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+const fireworksRuntime = {
+  getProvider: () => ({ baseUrl: 'https://api.fireworks.ai/inference' }),
+  getAuth: async () => ({ auth: { apiKey: 'fake-fireworks-key' } }),
+}
+
+it('reads the unique account’s reported monthly spend against the user budget, not the enforced limit', async ({
+  onTestFinished,
+}) => {
+  const at = now - 90_000
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ accounts: [{ name: 'accounts/my-app' }] }))
+    .mockResolvedValueOnce(
+      Response.json({ usage: 21.75, value: '500', updateTime: new Date(at).toISOString() }),
+    )
+  vi.stubGlobal('fetch', fetch)
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  const home = await temp()
+  await updateSettings(userSettingsPath(home), (settings) => {
+    settings.limits = { fireworksBudgetUsd: 50 }
+  })
+  const first = await launch(undefined, false, undefined, true, home)
+  const read = (harness: Harness) => harness.snapshot(docs[0], ROOT_CONVERSATION_ID, context)
+  await until(async () => (await read(first.harness))?.fireworks?.spentUsd !== undefined)
+  expect((await read(first.harness))?.fireworks).toEqual({ at, spentUsd: 21.75, budgetUsd: 50 })
+  const request = {
+    method: 'GET',
+    redirect: 'error',
+    headers: { authorization: 'Bearer fake-fireworks-key' },
+    signal: expect.any(AbortSignal),
+  }
+  expect(fetch.mock.calls).toEqual([
+    ['https://api.fireworks.ai/v1/accounts?pageSize=10', request],
+    ['https://api.fireworks.ai/v1/accounts/my-app/quotas/monthly-spend-usd', request],
+  ])
+  await first.harness.close(context)
+  await updateSettings(userSettingsPath(home), (settings) => {
+    settings.limits = { fireworksBudgetUsd: 60 }
+  })
+  const second = await launch(first.storage, false, undefined, true, home)
+  await until(async () => (await read(second.harness))?.fireworks?.budgetUsd === 60)
+  expect((await read(second.harness))?.fireworks).toEqual({ at, spentUsd: 21.75, budgetUsd: 60 })
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('does not select the first Fireworks account on an ambiguous or incomplete list', async () => {
+  const account = { name: 'accounts/my-app' }
+  const request = vi.fn<typeof fetch>()
+  for (const list of [
+    { accounts: [account, { name: 'accounts/another-app' }] },
+    { accounts: [account], nextPageToken: 'more' },
+    { accounts: [{ name: 'accounts/../bad?account=id' }] },
+  ]) {
+    request.mockResolvedValueOnce(Response.json(list))
+    expect(
+      await fetchFireworks(
+        fireworksRuntime as unknown as Parameters<typeof fetchFireworks>[0],
+        request,
+      ),
+    ).toEqual({ error: 'The Fireworks login must identify exactly one account', discard: true })
+  }
+  expect(request.mock.calls.map(([url]) => url)).toEqual(
+    Array(3).fill('https://api.fireworks.ai/v1/accounts?pageSize=10'),
+  )
 })
 
 it("a Claude Code answer in any conversation updates conversation 1's reading", async () => {

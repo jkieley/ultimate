@@ -10,8 +10,21 @@ export type Window = { name: string; used: number; resetsAt?: number; limited?: 
  */
 export type Reading = { at: number; plan?: string; windows: Window[]; error?: string }
 
-/** On conversation 1: the latest reading per provider (`claude-code`, `openai-codex`), and when Codex was last asked (ms). */
-export type LimitsState = { readings: Record<string, Reading>; codexAskedAt?: number }
+/** Fireworks' reported monthly spend (USD and provider update time), the user's display budget, or a safe error. */
+export type FireworksReading = {
+  at?: number
+  spentUsd?: number
+  budgetUsd?: number
+  error?: string
+}
 
-/** On conversation 1: the latest usage reading of each subscription. */
+/** On conversation 1: the latest provider readings and when each network provider was last asked (ms). */
+export type LimitsState = {
+  readings: Record<string, Reading>
+  codexAskedAt?: number
+  fireworks?: FireworksReading
+  fireworksAskedAt?: number
+}
+
+/** On conversation 1: subscription windows and Fireworks account-wide monthly spend. */
 export const LimitsDoc = docRef<LimitsState>('limits.state')

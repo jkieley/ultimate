@@ -199,7 +199,7 @@ function fireworks(state: FireworksReading, now: number): Usage {
     used,
     dim: !current || stale || error !== undefined,
     section: 'Fireworks spend',
-    note: 'Account-wide spend · this UTC month',
+    note: 'Monthly account-wide spend · USD',
     details: () => (
       <>
         <Header usage={usage} now={now} />
@@ -318,14 +318,7 @@ function Single(props: { usage: Usage }) {
 
 function Compact(props: { usages: Usage[] }) {
   const lead = () => props.usages[0]
-  const others = () => props.usages.slice(1)
-  const alert = () =>
-    others()
-      .map(levelOf)
-      .reduce<string | undefined>(
-        (worst, next) => (worst === 'error' ? worst : (next ?? worst)),
-        undefined,
-      )
+  const others = () => props.usages.length - 1
   return (
     <Popover>
       <StatusPopoverTrigger
@@ -338,19 +331,8 @@ function Compact(props: { usages: Usage[] }) {
           {lead().Mark({ class: 'size-3' })}
           <span class="tabular-nums">{lead().value}</span>
         </span>
-        <Show when={others().length}>
-          <span
-            class={cn(
-              'tabular-nums',
-              alert() === 'error'
-                ? 'text-error'
-                : alert() === 'warning'
-                  ? 'text-warning'
-                  : 'text-muted-foreground/70',
-            )}
-          >
-            +{others().length}
-          </span>
+        <Show when={others()}>
+          <span class="tabular-nums text-muted-foreground/70">+{others()}</span>
         </Show>
       </StatusPopoverTrigger>
       <PopoverContent
