@@ -10,6 +10,7 @@ const harness = vi.hoisted(() => ({
   sources: [] as FakeSource[],
   requests: [] as { name: string; body: unknown; source: string | null }[],
   models: [] as string[],
+  global: false,
   write: undefined as Promise<Response> | undefined,
   refresh: undefined as Promise<Response> | undefined,
   server: undefined as ReturnType<typeof fakeSubscriptions> | undefined,
@@ -39,12 +40,15 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
       source: new Headers(init?.headers).get('x-ultimate-source'),
     })
     if (match[1] === 'status' && harness.refresh) return harness.refresh
-    if (match[1] === 'set' && harness.write) return harness.write
+    if ((match[1] === 'set' || match[1] === 'setGlobal') && harness.write) return harness.write
+    if (match[1] === 'setGlobal' && args) harness.global = args.on
     if (match[1] === 'set' && args)
       harness.models = args.on
         ? [...harness.models, args.model]
         : harness.models.filter((model) => model !== args.model)
-    return Response.json({ result: { models: harness.models, project: false } })
+    return Response.json({
+      result: { global: harness.global, models: harness.models, project: false },
+    })
   }
   const { answerReadsWith } = await import('../../../../test/web/fake-source.ts')
   const pageFetch = answerReadsWith(fetch)
@@ -71,6 +75,7 @@ import { ModelControl } from '../../../models/toolbar.solid.tsx'
 import { FamilyPopover } from '../../../models/ui.solid.tsx'
 import fast from '../../web.solid.tsx'
 import { FastToggle } from '../../toggle.solid.tsx'
+import { FastSettings } from '../../settings.solid.tsx'
 
 const conversation = () =>
   ({
@@ -84,6 +89,7 @@ beforeEach(async ({ onTestFinished }) => {
   harness.sources.length = 0
   harness.requests.length = 0
   harness.models = []
+  harness.global = false
   harness.write = undefined
   harness.refresh = undefined
   store.show(1 as never)
@@ -189,7 +195,9 @@ it('blocks another Fast write until the saved status has been read back', async 
   flush()
   expect(second.querySelector('[aria-label="Fast mode"]')?.hasAttribute('data-disabled')).toBe(true)
   expect(harness.requests.filter((call) => call.name === 'set')).toHaveLength(1)
-  refresh.resolve(Response.json({ result: { models: harness.models, project: false } }))
+  refresh.resolve(
+    Response.json({ result: { global: harness.global, models: harness.models, project: false } }),
+  )
   await settle()
   flush()
   expect(toggle().checked).toBe(true)
@@ -197,4 +205,53 @@ it('blocks another Fast write until the saved status has been read back', async 
   expect(second.querySelector('[aria-label="Fast mode"]')?.hasAttribute('data-disabled')).toBe(
     false,
   )
+})
+
+it('toggles the machine-wide setting without changing saved model or family choices', async () => {
+  harness.models = ['openai-codex/gpt-saved']
+  const familyWrite = vi.fn<(on: boolean) => void>()
+  const page = renderSolid(() => (
+    <>
+      <FastSettings />
+      <FastToggle model="openai-codex/gpt-saved" disabled={false} />
+      <FastToggle
+        model="openai/gpt-other"
+        disabled={false}
+        familyFast={false}
+        setFamilyFast={familyWrite}
+      />
+    </>
+  ))
+  await settle()
+  const control = (label: string) =>
+    agent.snapshot().find((entry) => !entry.offPage && entry.label === label)!
+  const global = () => control('Fast mode for all supported models')
+  expect(global()).toMatchObject({ component: 'switch', checked: false })
+  expect(
+    (await agent.act({ steps: [{ ref: global().ref, action: 'setChecked', args: [true] }] })).ok,
+  ).toBe(true)
+  await settle()
+  expect(harness.requests).toContainEqual({
+    name: 'setGlobal',
+    body: { on: true },
+    source: 'agent',
+  })
+  expect(global().checked).toBe(true)
+  expect(toggle()).toMatchObject({ checked: true, disabled: true })
+  expect(control('Fast mode for this family')).toMatchObject({ checked: true, disabled: true })
+  expect(page.textContent).toContain('Saved individual choices resume when off')
+  expect(page.textContent).toContain('up to 2.5× included usage')
+  expect(page.textContent).toContain('typically 2× Standard pricing for supported API models')
+  expect(page.textContent).toContain('Availability and rates depend on the model and plan')
+  expect(
+    (await agent.act({ steps: [{ ref: global().ref, action: 'setChecked', args: [false] }] })).ok,
+  ).toBe(true)
+  await settle()
+  expect(toggle().checked).toBe(true)
+  expect(toggle().disabled).not.toBe(true)
+  expect(control('Fast mode for this family').checked).toBe(false)
+  expect(control('Fast mode for this family').disabled).not.toBe(true)
+  expect(harness.models).toEqual(['openai-codex/gpt-saved'])
+  expect(familyWrite).not.toHaveBeenCalled()
+  expect(harness.requests.filter((request) => request.name === 'set')).toEqual([])
 })

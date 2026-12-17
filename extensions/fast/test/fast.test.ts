@@ -6,7 +6,7 @@ import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux'
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript'
 import { AgentDoc } from '@earendil-works/pi-durable'
 import type { GenerationHooks, HookApi, JsonObject } from '@earendil-works/pi-durable'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { ActionContext } from '../../../server/actions.ts'
 import fastExtension, { actions, fastModels, fastStream } from '../server.ts'
 import { Metadata } from '../../../server/metadata.ts'
@@ -36,13 +36,24 @@ function recordingApi() {
   return { payloads, api: { streamSimple } as unknown as ProviderStreams }
 }
 
+const recording = recordingApi()
+vi.mock('@earendil-works/pi-ai/api/openai-codex-responses.lazy', () => ({
+  openAICodexResponsesApi: () => recording.api,
+}))
+vi.mock('@earendil-works/pi-ai/api/openai-responses.lazy', () => ({
+  openAIResponsesApi: () => recording.api,
+}))
+
 const model = (id: string, provider = 'openai-codex') =>
   ({ provider, id, api: `${provider}-responses` }) as Model<Api>
 const context = normalizeContext({ messages: [] })
 
 it('asks for the priority tier only for listed models and keeps the caller payload hook', async () => {
   const { payloads, api } = recordingApi()
-  const stream = fastStream(async () => new Set(['openai-codex/gpt-6.1-sol']), api)
+  const stream = fastStream(
+    async () => ({ global: false, models: () => new Set(['openai-codex/gpt-6.1-sol']) }),
+    api,
+  )
   await stream(model('gpt-6.1-sol'), context).result()
   await stream(model('gpt-6-luna'), context).result()
   await stream(model('gpt-6.1-sol', 'openai'), context).result()
@@ -77,7 +88,7 @@ it('reads fastModels from project settings over user settings and rejects other 
   expect(await fastModels(host({ fastModels: [] }))).toEqual(new Set())
   expect(await fastModels(host({ fastModels: ['anthropic/claude-opus-5-5'] }))).toEqual(new Set())
   expect(notices).toEqual([
-    'Invalid fastModels ["anthropic/claude-opus-5-5"]: expected ["openai-codex/<id>" or "openai/<id>", …]; fast mode is off',
+    'Invalid fastModels ["anthropic/claude-opus-5-5"]: expected ["openai-codex/<id>" or "openai/<id>", …]; ignoring the configured model list',
   ])
 })
 
@@ -91,6 +102,7 @@ it('toggles a model in the user settings and refuses while the project decides',
   await mkdir(join(userHome, '.ultimate'), { recursive: true })
   await writeFile(file, JSON.stringify({ summaryModel: 'openai-codex/gpt-6-luna' }))
   expect(await actions.set({ model: 'openai-codex/gpt-6.1-sol', on: true }, ctx)).toEqual({
+    global: false,
     models: ['openai-codex/gpt-6.1-sol'],
     project: false,
   })
@@ -109,35 +121,18 @@ it('toggles a model in the user settings and refuses while the project decides',
   await expect(actions.set({ model: 'openai-codex/gpt-6.1-sol', on: true }, ctx)).rejects.toThrow(
     'project settings',
   )
-  expect(await actions.status(null, ctx)).toEqual({ models: [], project: true })
+  expect(await actions.status(null, ctx)).toEqual({ global: false, models: [], project: true })
 })
 
-it('applies definition and family Fast opt-ins independently on OpenAI requests', async () => {
-  const userHome = await temp()
-  const repo = await temp()
-  await mkdir(join(repo, 'agents'), { recursive: true })
-  const agent = (name: string, extra = '') =>
-    writeFile(
-      join(repo, 'agents', `${name}.md`),
-      `---\nname: ${name}\ndescription: ${name}\n${extra}---\n\nWork.\n`,
-    )
-  await agent('worker', 'fast: true\n')
-  await agent('coordinator')
+function installedFast(
+  host: Pick<
+    Parameters<typeof fastExtension>[0],
+    'userHome' | 'ultimateRoot' | 'projectRoot' | 'projectSettings'
+  >,
+) {
   const providers = new Map<string, { streamSimple: ReturnType<typeof fastStream> }>()
   const resources = new Map<string, unknown>()
-  // 1: an automation run of worker (label 'automation'), 2: a branch (labelled coordinator), 3: a worker on the OpenAI API,
-  // 4: a worker on another provider.
-  const conversations: Record<number, { label: string; definition?: string; provider: string }> = {
-    1: { label: 'automation', definition: 'worker', provider: 'openai-codex' },
-    2: { label: 'coordinator', provider: 'openai-codex' },
-    3: { label: 'worker', definition: 'worker', provider: 'openai' },
-    4: { label: 'worker', definition: 'worker', provider: 'anthropic' },
-  }
   const extension = fastExtension({
-    userHome,
-    ultimateRoot: repo,
-    projectRoot: repo,
-    projectSettings: async () => ({}),
     notice: () => {},
     onClose: () => {},
     resource: (key: string, create: () => unknown) => {
@@ -151,7 +146,36 @@ it('applies definition and family Fast opt-ins independently on OpenAI requests'
       registry: { getAll: () => [] },
       getAvailableSnapshot: () => [],
     },
+    ...host,
   } as unknown as Parameters<typeof fastExtension>[0])
+  return { extension, providers, resources }
+}
+
+it('applies definition and family Fast opt-ins independently on OpenAI requests', async () => {
+  const userHome = await temp()
+  const repo = await temp()
+  await mkdir(join(repo, 'agents'), { recursive: true })
+  const agent = (name: string, extra = '') =>
+    writeFile(
+      join(repo, 'agents', `${name}.md`),
+      `---\nname: ${name}\ndescription: ${name}\n${extra}---\n\nWork.\n`,
+    )
+  await agent('worker', 'fast: true\n')
+  await agent('coordinator')
+  // 1: an automation run of worker (label 'automation'), 2: a branch (labelled coordinator), 3: a worker on the OpenAI API,
+  // 4: a worker on another provider.
+  const conversations: Record<number, { label: string; definition?: string; provider: string }> = {
+    1: { label: 'automation', definition: 'worker', provider: 'openai-codex' },
+    2: { label: 'coordinator', provider: 'openai-codex' },
+    3: { label: 'worker', definition: 'worker', provider: 'openai' },
+    4: { label: 'worker', definition: 'worker', provider: 'anthropic' },
+  }
+  const { extension, providers, resources } = installedFast({
+    userHome,
+    ultimateRoot: repo,
+    projectRoot: repo,
+    projectSettings: async () => ({}),
+  })
   const hooks = extension.hooks![0].handlers as GenerationHooks
   const request = async (conversationId: number) => {
     const api = {
@@ -171,7 +195,7 @@ it('applies definition and family Fast opt-ins independently on OpenAI requests'
   // The overlay's stream decides by session; swap in a recorder for the real Responses API.
   const { payloads, api } = recordingApi()
   const sessions = resources.get('fast.sessions') as Set<string>
-  const stream = fastStream(async () => new Set(), api, sessions)
+  const stream = fastStream(async () => ({ global: false, models: () => new Set() }), api, sessions)
   await stream(model('gpt-6.1-sol'), context, { sessionId: 's1' }).result()
   await stream(model('gpt-6.1-sol'), context, { sessionId: 's2' }).result()
   await stream(model('gpt-6.1-sol', 'openai'), context, { sessionId: 's3' }).result()
@@ -198,4 +222,81 @@ it('applies definition and family Fast opt-ins independently on OpenAI requests'
     { model: 'gpt-6.1-sol' },
     { model: 'gpt-6.1-sol', service_tier: 'priority' },
   ])
+})
+
+it('persists machine-wide Fast without changing scoped choices and reads it on every overlay request', async () => {
+  const userHome = await temp()
+  const repo = await temp()
+  let project: JsonObject = { fastMode: true, fastModels: [] }
+  const host = {
+    userHome,
+    ultimateRoot: repo,
+    projectRoot: repo,
+    projectSettings: async () => project,
+    notice: () => {},
+  }
+  const ctx = { host } as unknown as ActionContext
+  const file = join(userHome, '.ultimate/settings.json')
+  await mkdir(join(userHome, '.ultimate'), { recursive: true })
+  const individual = {
+    fastModels: ['openai/saved-model'],
+    summaryModel: 'openai-codex/summary-model',
+    modelFamilies: { review: { fast: true } },
+  }
+  await writeFile(file, JSON.stringify(individual))
+  const { providers, resources } = installedFast(host)
+  const payload = async (provider: string, id = 'new-model', sessionId?: string) => {
+    const stream = providers.get(provider)!.streamSimple
+    await stream(model(id, provider), context, { sessionId }).result()
+    return recording.payloads.at(-1)
+  }
+  expect(await actions.status(null, ctx)).toEqual({ global: false, models: [], project: true })
+  for (const provider of ['openai-codex', 'openai'])
+    expect(await payload(provider)).toEqual({ model: 'new-model' })
+
+  const sessions = resources.get('fast.sessions') as Set<string>
+  sessions.add('family-or-definition')
+  await actions.setGlobal({ on: true }, ctx)
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ ...individual, fastMode: true })
+  project = { fastMode: false, fastModels: [] }
+  for (const provider of ['openai-codex', 'openai']) {
+    // No session is the standalone summary path; an unmarked session is an ordinary agent.
+    for (const session of [undefined, 'ordinary-agent'])
+      expect(await payload(provider, 'new-model', session)).toEqual({
+        model: 'new-model',
+        service_tier: 'priority',
+      })
+  }
+  expect([...providers.keys()].toSorted()).toEqual(['openai', 'openai-codex'])
+  const unsupported = fastStream(
+    async () => ({ global: true, models: () => new Set(['anthropic/new-model']) }),
+    recording.api,
+    sessions,
+  )
+  await unsupported(model('new-model', 'anthropic'), context, {
+    sessionId: 'family-or-definition',
+  }).result()
+  expect(recording.payloads.at(-1)).toEqual({ model: 'new-model' })
+
+  await actions.setGlobal({ on: false }, ctx)
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ ...individual, fastMode: false })
+  expect(await payload('openai', 'saved-model')).toEqual({ model: 'saved-model' })
+  expect(await payload('openai-codex', 'new-model', 'family-or-definition')).toEqual({
+    model: 'new-model',
+    service_tier: 'priority',
+  })
+  project = { fastModels: ['openai-codex/scoped-model'] }
+  expect(await payload('openai-codex', 'scoped-model')).toEqual({
+    model: 'scoped-model',
+    service_tier: 'priority',
+  })
+  project = {}
+  expect(await payload('openai', 'saved-model')).toEqual({
+    model: 'saved-model',
+    service_tier: 'priority',
+  })
+  expect(await payload('openai-codex')).toEqual({ model: 'new-model' })
+  // A direct user-file edit takes effect on the already-installed overlay too.
+  await writeFile(file, JSON.stringify({ ...individual, fastMode: true }))
+  expect(await payload('openai-codex')).toEqual({ model: 'new-model', service_tier: 'priority' })
 })

@@ -11,16 +11,17 @@ export function FastToggle(props: FastModeProps) {
   return (
     <Show when={fastProvider(props.model) && props.model} keyed>
       {(model) => {
-        const status = useAction(StatusAction, null, { conversation: ROOT })
+        const status = useAction(StatusAction, null, { conversation: ROOT, focus: true })
         const [error, setError] = createSignal<string>()
         const [pending, setPending] = createSignal(false)
         const editing = () => !!props.setFamilyFast
         const listed = () => status.data()?.models.includes(model) ?? false
-        const locked = () => !editing() && status.data()?.project
+        const global = () => status.data()?.global ?? false
+        const locked = () => global() || (!editing() && status.data()?.project)
         const busy = () => pending() || status.loading()
         const scope = () =>
           editing() ? 'Agents in this family' : `All ${modelIdOf(model)} requests`
-        const rate = model.startsWith('openai-codex/') ? '2.5× usage' : '2× cost'
+        const rate = model.startsWith('openai-codex/') ? 'up to 2.5× usage' : 'typically 2× cost'
         async function toggle(on: boolean) {
           if (props.setFamilyFast) return props.setFamilyFast(on)
           setPending(true)
@@ -47,10 +48,15 @@ export function FastToggle(props: FastModeProps) {
               <span class="text-[0.6875rem] break-words text-muted-foreground">
                 {scope()} · {rate}
               </span>
-              <Show when={locked()}>
+              <Show when={global()}>
+                <span class="text-[0.6875rem] text-muted-foreground">
+                  On for all supported models in Settings. Saved individual choices resume when off.
+                </span>
+              </Show>
+              <Show when={!global() && locked()}>
                 <span class="text-[0.6875rem] text-muted-foreground">Set by project settings</span>
               </Show>
-              <Show when={editing() ? listed() : props.familyFast}>
+              <Show when={!global() && (editing() ? listed() : props.familyFast)}>
                 <span class="text-[0.6875rem] text-muted-foreground">
                   {editing() ? 'On for this model in the picker' : 'On for this family in Settings'}
                 </span>
@@ -65,7 +71,7 @@ export function FastToggle(props: FastModeProps) {
             </span>
             <Switch
               aria-label={editing() ? 'Fast mode for this family' : 'Fast mode'}
-              checked={editing() ? !!props.familyFast : listed()}
+              checked={global() || (editing() ? !!props.familyFast : listed())}
               data-pending={busy() ? '' : undefined}
               disabled={props.disabled || locked() || busy() || !status.data()}
               onCheckedChange={(on) => void toggle(on)}

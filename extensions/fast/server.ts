@@ -9,7 +9,6 @@ import {
   hook,
   ProviderDoc,
 } from '@earendil-works/pi-durable'
-import type { JsonObject } from '@earendil-works/pi-durable'
 import { agentDefinitions, previewModel } from '../../lib/agents.ts'
 import { Family } from '../models/api.ts'
 import { Profile } from '../subagents/api.ts'
@@ -17,7 +16,7 @@ import { readSettings, updateSettings, userSettingsPath } from '../../lib/settin
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { implementAction } from '../../lib/actions.ts'
 import { FAST_PROVIDERS, fastProvider } from './providers.shared.ts'
-import { SetAction, StatusAction } from './refs.ts'
+import { SetAction, SetGlobalAction, StatusAction } from './refs.ts'
 
 type Overlay = Parameters<ExtensionHost['modelRuntime']['registerProvider']>[1]
 type Stream = NonNullable<Overlay['streamSimple']>
@@ -27,29 +26,32 @@ const reported = new Set<string>()
 
 const userFile = (host: Pick<ExtensionHost, 'userHome'>) => userSettingsPath(host.userHome)
 
-async function fastSetting(host: Pick<FastHost, 'userHome' | 'projectSettings'>) {
-  const user: JsonObject = await readSettings(userFile(host))
-  const project = await host.projectSettings()
-  return Object.hasOwn(project, 'fastModels')
-    ? { value: project.fastModels, project: true }
-    : { value: user.fastModels, project: false }
+async function fastSettings(host: FastHost) {
+  const user = await readSettings(userFile(host))
+  const scoped = await host.projectSettings()
+  const project = Object.hasOwn(scoped, 'fastModels')
+  const value = project ? scoped.fastModels : user.fastModels
+  return { global: user.fastMode === true, project, models: () => effectiveModels(host, value) }
 }
 
 export async function fastModels(host: FastHost): Promise<Set<string>> {
+  return (await fastSettings(host)).models()
+}
+
+function effectiveModels(host: FastHost, value: unknown): Set<string> {
   const preview = previewModel()
-  const models = await listedModels(host)
+  const models = listedModels(host, value)
   if (preview && fastProvider(`${preview.provider}/`))
     models.add(`${preview.provider}/${preview.modelId}`)
   return models
 }
 
-async function listedModels(host: FastHost): Promise<Set<string>> {
-  const { value } = await fastSetting(host)
+function listedModels(host: FastHost, value: unknown): Set<string> {
   if (value === undefined) return new Set()
   const valid =
     Array.isArray(value) && value.every((entry) => typeof entry === 'string' && fastProvider(entry))
   if (valid) return new Set(value as string[])
-  const message = `Invalid fastModels ${JSON.stringify(value)}: expected ["openai-codex/<id>" or "openai/<id>", …]; fast mode is off`
+  const message = `Invalid fastModels ${JSON.stringify(value)}: expected ["openai-codex/<id>" or "openai/<id>", …]; ignoring the configured model list`
   if (!reported.has(message)) {
     reported.add(message)
     host.notice(message)
@@ -57,20 +59,28 @@ async function listedModels(host: FastHost): Promise<Set<string>> {
   return new Set()
 }
 
-const status = async (host: FastHost) => ({
-  models: [...(await fastModels(host))],
-  project: (await fastSetting(host)).project,
-})
+const status = async (host: FastHost) => {
+  const { global, project, models } = await fastSettings(host)
+  return { global, project, models: [...models()] }
+}
 
 export const actions = {
   status: implementAction(StatusAction, async (_args, { host }) => {
+    return status(host)
+  }),
+  setGlobal: implementAction(SetGlobalAction, async (args, { host }) => {
+    const on = args && typeof args === 'object' && !Array.isArray(args) ? args.on : undefined
+    if (typeof on !== 'boolean') throw new Error('Expected { on: boolean }')
+    await updateSettings(userFile(host), (settings) => {
+      settings.fastMode = on
+    })
     return status(host)
   }),
   set: implementAction(SetAction, async (args, { host }) => {
     const { model, on } = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
     if (typeof model !== 'string' || !fastProvider(model) || typeof on !== 'boolean')
       throw new Error('Expected { model: "openai-codex/<id>" or "openai/<id>", on: boolean }')
-    if ((await fastSetting(host)).project)
+    if ((await fastSettings(host)).project)
       throw new Error('Fast models are set by project settings; edit that file to change them')
     await updateSettings(userFile(host), (settings) => {
       const listed = new Set(
@@ -88,16 +98,18 @@ export const actions = {
 }
 
 export function fastStream(
-  listed: () => Promise<Set<string>>,
+  settings: () => Promise<{ global: boolean; models: () => ReadonlySet<string> }>,
   api: ProviderStreams,
   fastSessions: ReadonlySet<string> = new Set(),
 ): Stream {
   return (model, context, options) =>
     lazyStream(model, async () => {
-      const sessionRequestsPriority =
-        options?.sessionId !== undefined && fastSessions.has(options.sessionId)
-      if (!sessionRequestsPriority && !(await listed()).has(`${model.provider}/${model.id}`))
-        return api.streamSimple(model, context, options)
+      if (!fastProvider(`${model.provider}/`)) return api.streamSimple(model, context, options)
+      if (options?.sessionId === undefined || !fastSessions.has(options.sessionId)) {
+        const { global, models } = await settings()
+        if (!global && !models().has(`${model.provider}/${model.id}`))
+          return api.streamSimple(model, context, options)
+      }
       // Pi upstream: @earendil-works/pi-ai@1.10.0 src/api/simple-options.ts — simple stream options drop serviceTier, so it goes into the payload. Drop when buildBaseOptions forwards serviceTier and Pi Durable stream settings accept it.
       return api.streamSimple(model, context, {
         ...options,
@@ -121,15 +133,15 @@ export default function fastExtension(host: ExtensionHost) {
     if (!liveFacetRegistrations.size)
       for (const provider of FAST_PROVIDERS) host.modelRuntime.unregisterProvider(provider)
   })
-  const listed = () => fastModels(host)
+  const settings = () => fastSettings(host)
   const fastSessions = host.resource('fast.sessions', () => new Set<string>())
   host.modelRuntime.registerProvider('openai-codex', {
     api: 'openai-codex-responses',
-    streamSimple: fastStream(listed, openAICodexResponsesApi(), fastSessions),
+    streamSimple: fastStream(settings, openAICodexResponsesApi(), fastSessions),
   })
   host.modelRuntime.registerProvider('openai', {
     api: 'openai-responses',
-    streamSimple: fastStream(listed, openAIResponsesApi(), fastSessions),
+    streamSimple: fastStream(settings, openAIResponsesApi(), fastSessions),
   })
   return defineExtension({
     name: 'fast',

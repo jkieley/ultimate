@@ -1,6 +1,17 @@
-Fast mode runs selected OpenAI models, agent families or individual agents on the priority service tier, about twice the output speed.
+Fast mode runs supported OpenAI models on the priority service tier, about twice the output speed.
 
-Set `fastModels` to `"provider/id"` names in `~/.ultimate/settings.json`, or in a project's `.ultimate/settings.json`,
+**Settings → Fast mode → Fast mode for all supported models** enables it across every project on this machine,
+including agents and summaries. It defaults off and saves `fastMode: true` (or `false`) only in
+`~/.ultimate/settings.json`; a project's `fastMode` is ignored. It applies to every `openai-codex/` and `openai/`
+model request, including new model IDs, without maintaining a list. Other providers are unchanged. Changes apply
+to the next request without a restart.
+
+While on, it takes priority over scoped choices. The model and family switches show Fast mode on and cannot turn it
+off; their saved opt-ins are preserved. Turning the global switch off restores existing model, family, definition,
+and preview behavior without changing any of those settings. The `setGlobal` action takes `{ on: boolean }` and
+returns the status; `status` includes `global`, `models`, and `project`.
+
+For individual opt-ins, set `fastModels` to `"provider/id"` names in `~/.ultimate/settings.json`, or in a project's `.ultimate/settings.json`,
 which replaces the user's list:
 
 ```json
@@ -27,15 +38,16 @@ same session, so it follows the conversation's last request. An overlay file may
 
 Every request to a listed model goes fast: conversations, subagents whose definition names it (workers, the lander,
 reviewers), and summaries. The list is read at each request, so a change applies to the next one. Only `openai-codex/`
-and `openai/` models are accepted; any other entry turns fast mode off with a notice.
+and `openai/` models are accepted; any other entry makes the extension ignore the configured list and show a notice.
 
 The extension registers an overlay on both providers whose stream adds `service_tier: "priority"` to the Responses
 payload for these requests and leaves every other request unchanged. pi-ai's simple stream options drop `serviceTier`,
-so it is set through `onPayload`, after the caller's own hook. The ChatGPT login rejects the documented `"fast"` value
+so it is set through `onPayload`, before calling the caller's own hook. The ChatGPT login rejects the documented `"fast"` value
 and accepts `"priority"`, the same tier.
 
-Fast mode costs more. With the ChatGPT login it uses the plan's included usage at 2.5× the Standard rate; with an API
-key it is billed at 2× Standard. The ChatGPT login reports `service_tier: "default"` even for priority requests, so
-displayed costs stay at Standard list prices.
+Fast mode costs more. With the ChatGPT/Codex login it can consume included usage up to 2.5× as fast as Standard;
+with an API key, supported models are typically billed at 2× Standard. Availability and rates depend on the model
+and plan. The ChatGPT login reports `service_tier: "default"` even for priority requests, so displayed costs stay
+at Standard list prices.
 
-Verification: `pnpm vitest run extensions/fast/test/fast.test.ts`.
+Verification: `pnpm test extensions/fast/` (scripted payloads; no billed model requests).
