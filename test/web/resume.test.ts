@@ -83,7 +83,9 @@ class Element {
   }
 }
 
-function page(stored?: string) {
+const url = 'http://127.0.0.1:4747/?conversation=2'
+
+function page(stored?: string, navigation = 'reload', href = url) {
   const listeners = new Map<string, () => void>()
   const items = new Map<string, string>(stored ? [['ultimate.resume', stored]] : [])
   const sessionStorage = {
@@ -105,7 +107,8 @@ function page(stored?: string) {
     sessionStorage,
     items,
     body,
-    location: { search: '' },
+    location: { href },
+    performance: { getEntriesByType: () => [{ type: navigation }] },
     listeners,
     addEventListener: (type: string, listener: () => void) => listeners.set(type, listener),
   }
@@ -156,7 +159,7 @@ describe('resuming a reload', () => {
     }))
     vi.stubGlobal('innerWidth', 1200)
     vi.stubGlobal('innerHeight', 800)
-    vi.stubGlobal('location', { search: '' })
+    vi.stubGlobal('location', before.location)
     vi.stubGlobal('addEventListener', before.addEventListener)
     const { rendered } = await import('../../web/src/sdk/resume.ts')
     before.listeners.get('pagehide')!()
@@ -195,6 +198,7 @@ describe('resuming a reload', () => {
     )
     vi.stubGlobal('document', before.document)
     vi.stubGlobal('sessionStorage', before.sessionStorage)
+    vi.stubGlobal('location', before.location)
     vi.stubGlobal('addEventListener', before.addEventListener)
     const { rendered, keepAcrossReload } = await import('../../web/src/sdk/resume.ts')
     keepAcrossReload('draft', () => 'unfinished')
@@ -218,6 +222,7 @@ describe('resuming a reload', () => {
     })
     vi.stubGlobal('document', before.document)
     vi.stubGlobal('sessionStorage', before.sessionStorage)
+    vi.stubGlobal('location', before.location)
     vi.stubGlobal('addEventListener', before.addEventListener)
     const { rendered, keepAcrossReload } = await import('../../web/src/sdk/resume.ts')
     keepAcrossReload('draft', () => 'unfinished')
@@ -233,8 +238,16 @@ describe('resuming a reload', () => {
     const none = page()
     runInNewContext(paint, none)
     expect(none.body.children).toEqual([])
-    const stale = page(JSON.stringify({ at: Date.now() - 60000, html: '', css: '' }))
+    const stale = page(JSON.stringify({ url, at: Date.now() - 60000, html: '', css: '' }))
     runInNewContext(paint, stale)
     expect(stale.body.children).toEqual([])
+  })
+
+  it('does not paint a fresh saved conversation on navigation or a reload of a different URL', () => {
+    const stored = JSON.stringify({ url, at: Date.now(), html: 'previous conversation', css: '' })
+    for (const next of [page(stored, 'navigate'), page(stored, 'reload', `${url}1`)]) {
+      runInNewContext(paint, next)
+      expect(next.body.children).toEqual([])
+    }
   })
 })

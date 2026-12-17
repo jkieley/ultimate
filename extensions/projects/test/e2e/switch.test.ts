@@ -29,6 +29,6 @@ it('switching projects opens @ultimate, not the saved Inbox or a concluded coord
   const project = { current: false, name: 'my-app', url: server.url }
   await page.goto(target(project, new URL('http://localhost:4747'))!)
   await page.waitForURL(/[?&]conversation=\d+/)
-  expect(page.url()).toBe(`${server.url}/?conversation=${standing.result}`)
+  expect(page.url()).toBe(`http://localhost:${server.port}/?conversation=${standing.result}`)
   await page.locator('#app [data-surface="agent"][data-selected]').waitFor()
 })

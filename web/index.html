@@ -141,9 +141,12 @@
     <div id="app"></div>
     <script>
       // A reload paints the page as it last looked until the app has rendered again (web/src/sdk/resume.ts).
-      {
+      if (
+        !document.prerendering &&
+        performance.getEntriesByType('navigation')[0]?.type === 'reload'
+      ) {
         const resume = JSON.parse(sessionStorage.getItem('ultimate.resume') ?? 'null')
-        if (resume && Date.now() - resume.at < 30000) {
+        if (resume?.url === location.href && Date.now() - resume.at < 30000) {
           const view = document.createElement('div')
           view.id = 'resume'
           view.inert = true
@@ -182,6 +185,6 @@
         }
       }
     </script>
-    <script type="module" src="/src/main.solid.tsx"></script>
+    <script type="module" src="/src/main.web.ts"></script>
   </body>
 </html>
