@@ -9,8 +9,8 @@ import type { Reading, Window } from './refs.ts'
 export const STALE = 6 * 3600_000
 
 const PROVIDERS = [
-  { id: 'claude-code', name: 'Claude Code', Mark: ClaudeMark },
-  { id: 'openai-codex', name: 'Codex', Mark: OpenAIMark },
+  { id: 'claude-code', name: 'Claude Code', chip: 'Claude', Mark: ClaudeMark },
+  { id: 'openai-codex', name: 'OpenAI Codex', chip: 'Codex', Mark: OpenAIMark },
 ]
 
 const LABELS: Record<string, string> = {
@@ -133,19 +133,37 @@ export function Chip() {
       <Popover>
         <StatusPopoverTrigger
           aria-label="Subscription usage limits"
-          class={cn(dim() && 'text-muted-foreground/60')}
+          title="Claude Code and OpenAI Codex subscription usage, not API limits"
+          class={cn(
+            'mx-0 h-8 shrink-0 px-1.5 font-mono text-[0.6875rem] text-muted-foreground md:h-6',
+            dim() && 'text-muted-foreground/60',
+          )}
           data-limits={level(top()?.used ?? 0, top()?.limited) ?? 'ok'}
         >
           <span
             class={cn('flex items-center gap-1', !dim() && tone(top()?.used ?? 0, top()?.limited))}
           >
+            <span class="hidden md:inline">
+              {providers()
+                .map(({ provider }) => provider.chip)
+                .join(' · ')}
+            </span>
             <span class="flex w-6">
               <Bar used={top()?.used ?? 0} limited={top()?.limited} />
             </span>
             <span class="tabular-nums">{top() ? `${Math.round(top()!.used)}%` : 'reset'}</span>
           </span>
         </StatusPopoverTrigger>
-        <PopoverContent align="end" class="w-72 divide-y divide-border/70 p-0 font-mono" side="top">
+        <PopoverContent
+          align="end"
+          aria-label="Subscription usage limits"
+          class="max-h-(--available-height) w-72 max-w-[calc(100vw-1rem)] divide-y divide-border/70 overflow-y-auto p-0 font-mono"
+          collisionPadding={8}
+          side="bottom"
+        >
+          <div class="px-2 py-2 text-[0.6875rem] text-muted-foreground">
+            Subscription usage · not API limits
+          </div>
           <For each={providers()} keyed={({ provider }) => provider.id}>
             {(shown) => (
               <Section provider={shown().provider} reading={shown().reading} now={now()} />

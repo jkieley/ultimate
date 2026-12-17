@@ -1,4 +1,4 @@
-Shows how much of your Claude Code and Codex subscription limits is used, in one status-line chip with a popover per subscription.
+Shows how much of your Claude Code and OpenAI Codex subscription limits is used, in one global title-bar chip with a popover per subscription. These are subscription windows, not API limits.
 
 ## How it works
 
@@ -8,6 +8,6 @@ Shows how much of your Claude Code and Codex subscription limits is used, in one
 
 ## The chip
 
-`statusline.right`, behind ⋯ on a phone. It shows the highest share used across every window of every subscription (a window past its reset is left out), warning from 80 %, error from 95 % or a window that is limited. No chip until a reading exists; it dims once every reading is older than 6 hours. The popover lists each subscription with its plan and the age of its reading, and each window (weekly first, then five hours) as a bar with its reset time.
+`titlebar.right`, beside the command palette on every surface, and directly in the top bar on a phone. Desktop shows the subscription names; phones keep the compact bar and percentage with an accessible subscription-usage label. It shows the highest share used across every window of every subscription (a window past its reset is left out), warning from 80 %, error from 95 % or a window that is limited. No chip until a reading exists; it dims once every reading is older than 6 hours. The popover lists each subscription with its plan and the age of its reading, and each window (weekly first, then five hours) as a bar with its reset time. It opens below the chip, stays within the viewport and scrolls when needed.
 
 The Claude and OpenAI marks are from Simple Icons (CC0).
