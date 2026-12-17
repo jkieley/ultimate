@@ -153,6 +153,7 @@ beforeEach(async () => {
 afterEach(() => {
   setVisibility('hidden')
   Reflect.deleteProperty(HTMLScriptElement, 'supports')
+  Reflect.deleteProperty(document, 'prerendering')
   store.stop()
 })
 
@@ -526,8 +527,13 @@ it('rings a tile amber while a question waits, even while it works, and glows on
   expect(swatch().className).not.toContain('animate-glow')
 })
 
-it('warms a rail link only after deliberate pointer intent and preserves native modified clicks', async () => {
+function emulatePrerender() {
   Object.defineProperty(HTMLScriptElement, 'supports', { configurable: true, value: () => true })
+  Object.defineProperty(document, 'prerendering', { configurable: true, value: false })
+}
+
+it('warms a rail link only after deliberate pointer intent and preserves native modified clicks', async () => {
+  emulatePrerender()
   const container = await mount()
   const row = container.querySelector<HTMLElement>('[data-project="ultimate-eval"]')!
   const rules = () => document.querySelector('script[type="speculationrules"]')
@@ -551,7 +557,7 @@ it('warms a rail link only after deliberate pointer intent and preserves native 
 })
 
 it('does not warm the default picker highlight, but warms keyboard highlight and explicit search, then clears on close', async () => {
-  Object.defineProperty(HTMLScriptElement, 'supports', { configurable: true, value: () => true })
+  emulatePrerender()
   resize(false)
   const container = renderSolid(() => (
     <>

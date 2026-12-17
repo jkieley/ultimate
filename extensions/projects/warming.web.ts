@@ -46,6 +46,7 @@ export function createProjectWarming(doc: Document) {
       if (
         !url ||
         doc.visibilityState !== 'visible' ||
+        !('prerendering' in doc) ||
         !HTMLScriptElement.supports?.('speculationrules') ||
         (!keyboard && matchMedia('(pointer: coarse)').matches)
       )

@@ -21,9 +21,11 @@ beforeEach(() => {
     () => visibility as DocumentVisibilityState,
   )
   Object.defineProperty(HTMLScriptElement, 'supports', { configurable: true, value: () => true })
+  Object.defineProperty(document, 'prerendering', { configurable: true, value: false })
 })
 afterEach(() => {
   hidden()
+  Reflect.deleteProperty(document, 'prerendering')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -70,6 +72,12 @@ it('keeps the active candidate through picker close and pointer leave during nat
   warmer.intent(rail, undefined)
   expect(scripts()).toHaveLength(1)
   hidden()
+  expect(scripts()).toHaveLength(0)
+})
+
+it('does not insert rules without a native activation lifecycle', () => {
+  Reflect.deleteProperty(document, 'prerendering')
+  warmer.intent(rail, url, true)
   expect(scripts()).toHaveLength(0)
 })
 
