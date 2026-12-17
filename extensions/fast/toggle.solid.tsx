@@ -17,6 +17,7 @@ export function FastToggle(props: FastModeProps) {
         const editing = () => !!props.setFamilyFast
         const listed = () => status.data()?.models.includes(model) ?? false
         const global = () => status.data()?.global ?? false
+        const ultraFast = () => model.startsWith('openai-codex/') && status.data()?.ultraFast
         const locked = () => global() || (!editing() && status.data()?.project)
         const busy = () => pending() || status.loading()
         const scope = () =>
@@ -48,6 +49,11 @@ export function FastToggle(props: FastModeProps) {
               <span class="text-[0.6875rem] break-words text-muted-foreground">
                 {scope()} · {rate}
               </span>
+              <Show when={ultraFast()}>
+                <span class="text-[0.6875rem] text-muted-foreground">
+                  Ultra-fast overrides Fast for Codex while on.
+                </span>
+              </Show>
               <Show when={global()}>
                 <span class="text-[0.6875rem] text-muted-foreground">
                   On for all supported models in Settings. Saved individual choices resume when off.

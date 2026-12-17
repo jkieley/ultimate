@@ -1,4 +1,17 @@
-Fast mode runs supported OpenAI models on the priority service tier, about twice the output speed.
+Fast mode runs supported OpenAI models on the priority tier and can request the Ultra-fast tier for Codex.
+
+**Ultra-fast mode:** Press the rocket in the top right or use **Settings → Fast mode → Ultra-fast mode for all Codex models**.
+It defaults off and saves `ultraFastMode: true` (or `false`) only in `~/.ultimate/settings.json`; a project's setting is ignored.
+When on, every `openai-codex/` request, including agents, branches, the lander, summaries and new model IDs, asks for
+`service_tier: "ultrafast"` instead of priority or the default tier. It applies to the next request without a restart.
+Turning it off restores all prior Fast behavior without changing the global Fast setting or any scoped choices.
+OpenAI API (`openai/`) and other providers are unaffected by Ultra-fast mode.
+
+OpenAI restricts Ultra-fast access by account and model. The Responses SDK documents it for `gpt-5.6-sol`;
+requesting it does not grant access or guarantee it will be served. If OpenAI rejects a request, turn Ultra-fast off
+and retry; Ultimate does not silently downgrade it. Usage and pricing can differ from Standard and priority;
+Ultimate's displayed cost does not account for Ultra-fast pricing. The `setUltraFast` action takes `{ on: boolean }`
+and returns the status (`ultraFast` is the saved opt-in).
 
 **Settings → Fast mode → Fast mode for all supported models** enables it across every project on this machine,
 including agents and summaries. It defaults off and saves `fastMode: true` (or `false`) only in
@@ -9,7 +22,7 @@ to the next request without a restart.
 While on, it takes priority over scoped choices. The model and family switches show Fast mode on and cannot turn it
 off; their saved opt-ins are preserved. Turning the global switch off restores existing model, family, definition,
 and preview behavior without changing any of those settings. The `setGlobal` action takes `{ on: boolean }` and
-returns the status; `status` includes `global`, `models`, and `project`.
+returns the status; `status` includes `global`, `ultraFast`, `models`, and `project`.
 
 For individual opt-ins, set `fastModels` to `"provider/id"` names in `~/.ultimate/settings.json`, or in a project's `.ultimate/settings.json`,
 which replaces the user's list:
@@ -40,10 +53,10 @@ Every request to a listed model goes fast: conversations, subagents whose defini
 reviewers), and summaries. The list is read at each request, so a change applies to the next one. Only `openai-codex/`
 and `openai/` models are accepted; any other entry makes the extension ignore the configured list and show a notice.
 
-The extension registers an overlay on both providers whose stream adds `service_tier: "priority"` to the Responses
-payload for these requests and leaves every other request unchanged. pi-ai's simple stream options drop `serviceTier`,
-so it is set through `onPayload`, before calling the caller's own hook. The ChatGPT login rejects the documented `"fast"` value
-and accepts `"priority"`, the same tier.
+The extension registers an overlay on both providers whose stream adds the requested `service_tier` to the Responses
+payload and leaves every other request unchanged. pi-ai's simple stream options drop `serviceTier`, so it is set through
+`onPayload`. The caller's hook runs as usual, but cannot replace the machine-wide Ultra-fast tier on Codex. The ChatGPT
+login rejects the documented `"fast"` value and accepts `"priority"`, the same tier.
 
 Fast mode costs more. With the ChatGPT/Codex login it can consume included usage up to 2.5× as fast as Standard;
 with an API key, supported models are typically billed at 2× Standard. Availability and rates depend on the model

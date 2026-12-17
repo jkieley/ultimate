@@ -16,7 +16,7 @@ import { readSettings, updateSettings, userSettingsPath } from '../../lib/settin
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { implementAction } from '../../lib/actions.ts'
 import { FAST_PROVIDERS, fastProvider } from './providers.shared.ts'
-import { SetAction, SetGlobalAction, StatusAction } from './refs.ts'
+import { SetAction, SetGlobalAction, SetUltraFastAction, StatusAction } from './refs.ts'
 
 type Overlay = Parameters<ExtensionHost['modelRuntime']['registerProvider']>[1]
 type Stream = NonNullable<Overlay['streamSimple']>
@@ -31,7 +31,12 @@ async function fastSettings(host: FastHost) {
   const scoped = await host.projectSettings()
   const project = Object.hasOwn(scoped, 'fastModels')
   const value = project ? scoped.fastModels : user.fastModels
-  return { global: user.fastMode === true, project, models: () => effectiveModels(host, value) }
+  return {
+    global: user.fastMode === true,
+    ultraFast: user.ultraFastMode === true,
+    project,
+    models: () => effectiveModels(host, value),
+  }
 }
 
 export async function fastModels(host: FastHost): Promise<Set<string>> {
@@ -60,22 +65,24 @@ function listedModels(host: FastHost, value: unknown): Set<string> {
 }
 
 const status = async (host: FastHost) => {
-  const { global, project, models } = await fastSettings(host)
-  return { global, project, models: [...models()] }
+  const { global, ultraFast, project, models } = await fastSettings(host)
+  return { global, ultraFast, project, models: [...models()] }
 }
 
-export const actions = {
-  status: implementAction(StatusAction, async (_args, { host }) => {
-    return status(host)
-  }),
-  setGlobal: implementAction(SetGlobalAction, async (args, { host }) => {
+const setMode = (ref: typeof SetGlobalAction, key: 'fastMode' | 'ultraFastMode') =>
+  implementAction(ref, async (args, { host }) => {
     const on = args && typeof args === 'object' && !Array.isArray(args) ? args.on : undefined
     if (typeof on !== 'boolean') throw new Error('Expected { on: boolean }')
     await updateSettings(userFile(host), (settings) => {
-      settings.fastMode = on
+      settings[key] = on
     })
     return status(host)
-  }),
+  })
+
+export const actions = {
+  status: implementAction(StatusAction, async (_args, { host }) => status(host)),
+  setGlobal: setMode(SetGlobalAction, 'fastMode'),
+  setUltraFast: setMode(SetUltraFastAction, 'ultraFastMode'),
   set: implementAction(SetAction, async (args, { host }) => {
     const { model, on } = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
     if (typeof model !== 'string' || !fastProvider(model) || typeof on !== 'boolean')
@@ -98,27 +105,35 @@ export const actions = {
 }
 
 export function fastStream(
-  settings: () => Promise<{ global: boolean; models: () => ReadonlySet<string> }>,
+  settings: () => Promise<{
+    global: boolean
+    ultraFast: boolean
+    models: () => ReadonlySet<string>
+  }>,
   api: ProviderStreams,
   fastSessions: ReadonlySet<string> = new Set(),
 ): Stream {
   return (model, context, options) =>
     lazyStream(model, async () => {
       if (!fastProvider(`${model.provider}/`)) return api.streamSimple(model, context, options)
-      if (options?.sessionId === undefined || !fastSessions.has(options.sessionId)) {
-        const { global, models } = await settings()
-        if (!global && !models().has(`${model.provider}/${model.id}`))
-          return api.streamSimple(model, context, options)
-      }
+      const codex = model.provider === 'openai-codex'
+      const scoped = options?.sessionId !== undefined && fastSessions.has(options.sessionId)
+      const saved = codex || !scoped ? await settings() : undefined
+      const ultra = codex && saved?.ultraFast
+      if (
+        !ultra &&
+        !scoped &&
+        !saved?.global &&
+        !saved?.models().has(`${model.provider}/${model.id}`)
+      )
+        return api.streamSimple(model, context, options)
       // Pi upstream: @earendil-works/pi-ai@1.10.0 src/api/simple-options.ts — simple stream options drop serviceTier, so it goes into the payload. Drop when buildBaseOptions forwards serviceTier and Pi Durable stream settings accept it.
       return api.streamSimple(model, context, {
         ...options,
         onPayload: async (payload, payloadModel) => {
-          const payloadTieredBeforeHooks = { ...(payload as object), service_tier: 'priority' }
-          return (
-            (await options?.onPayload?.(payloadTieredBeforeHooks, payloadModel)) ??
-            payloadTieredBeforeHooks
-          )
+          const tiered = { ...(payload as object), service_tier: ultra ? 'ultrafast' : 'priority' }
+          const next = (await options?.onPayload?.(tiered, payloadModel)) ?? tiered
+          return ultra ? { ...next, service_tier: 'ultrafast' } : next
         },
       })
     })

@@ -11,6 +11,7 @@ const harness = vi.hoisted(() => ({
   requests: [] as { name: string; body: unknown; source: string | null }[],
   models: [] as string[],
   global: false,
+  ultraFast: false,
   write: undefined as Promise<Response> | undefined,
   refresh: undefined as Promise<Response> | undefined,
   server: undefined as ReturnType<typeof fakeSubscriptions> | undefined,
@@ -42,12 +43,18 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
     if (match[1] === 'status' && harness.refresh) return harness.refresh
     if ((match[1] === 'set' || match[1] === 'setGlobal') && harness.write) return harness.write
     if (match[1] === 'setGlobal' && args) harness.global = args.on
+    if (match[1] === 'setUltraFast' && args) harness.ultraFast = args.on
     if (match[1] === 'set' && args)
       harness.models = args.on
         ? [...harness.models, args.model]
         : harness.models.filter((model) => model !== args.model)
     return Response.json({
-      result: { global: harness.global, models: harness.models, project: false },
+      result: {
+        global: harness.global,
+        ultraFast: harness.ultraFast,
+        models: harness.models,
+        project: false,
+      },
     })
   }
   const { answerReadsWith } = await import('../../../../test/web/fake-source.ts')
@@ -76,6 +83,7 @@ import { FamilyPopover } from '../../../models/ui.solid.tsx'
 import fast from '../../web.solid.tsx'
 import { FastToggle } from '../../toggle.solid.tsx'
 import { FastSettings } from '../../settings.solid.tsx'
+import { UltraFastRocket } from '../../ultra-fast.solid.tsx'
 
 const conversation = () =>
   ({
@@ -90,6 +98,7 @@ beforeEach(async ({ onTestFinished }) => {
   harness.requests.length = 0
   harness.models = []
   harness.global = false
+  harness.ultraFast = false
   harness.write = undefined
   harness.refresh = undefined
   store.show(1 as never)
@@ -196,7 +205,9 @@ it('blocks another Fast write until the saved status has been read back', async 
   expect(second.querySelector('[aria-label="Fast mode"]')?.hasAttribute('data-disabled')).toBe(true)
   expect(harness.requests.filter((call) => call.name === 'set')).toHaveLength(1)
   refresh.resolve(
-    Response.json({ result: { global: harness.global, models: harness.models, project: false } }),
+    Response.json({
+      result: { global: harness.global, ultraFast: false, models: harness.models, project: false },
+    }),
   )
   await settle()
   flush()
@@ -254,4 +265,47 @@ it('toggles the machine-wide setting without changing saved model or family choi
   expect(harness.models).toEqual(['openai-codex/gpt-saved'])
   expect(familyWrite).not.toHaveBeenCalled()
   expect(harness.requests.filter((request) => request.name === 'set')).toEqual([])
+})
+
+it('shares Ultra-fast state between the global rocket and the Settings switch', async () => {
+  allowAgentNameCollisions(
+    'ui-sdk registers both the tooltip and its toggle on the rocket',
+    'Codex Ultra-fast mode',
+  )
+  const page = renderSolid(() => (
+    <>
+      <UltraFastRocket />
+      <FastSettings />
+    </>
+  ))
+  await settle()
+  const label = 'Codex Ultra-fast mode'
+  const rocket = page.querySelector(`[aria-label="${label}"]`)
+  expect(rocket?.getAttribute('aria-pressed')).toBe('false')
+  const control = agent
+    .snapshot()
+    .find((entry) => entry.label === label && entry.component === 'toggle')!
+  expect(
+    (await agent.act({ steps: [{ ref: control.ref, action: 'setPressed', args: [true] }] })).ok,
+  ).toBe(true)
+  await settle()
+  expect(rocket?.getAttribute('aria-pressed')).toBe('true')
+  expect(harness.requests).toContainEqual({
+    name: 'setUltraFast',
+    body: { on: true },
+    source: 'agent',
+  })
+  const settings = 'Ultra-fast mode for all Codex models'
+  expect(agent.snapshot().find((entry) => entry.label === settings)?.checked).toBe(true)
+  expect(
+    (await agent.act({ steps: [{ ref: settings, action: 'setChecked', args: [false] }] })).ok,
+  ).toBe(true)
+  await settle()
+  expect(rocket?.getAttribute('aria-pressed')).toBe('false')
+  expect(harness.requests).toContainEqual({
+    name: 'setUltraFast',
+    body: { on: false },
+    source: 'agent',
+  })
+  expect(harness.requests.some(({ name }) => name === 'setGlobal' || name === 'set')).toBe(false)
 })
