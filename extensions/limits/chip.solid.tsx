@@ -148,7 +148,8 @@ export function Chip() {
                 .map(({ provider }) => provider.chip)
                 .join(' · ')}
             </span>
-            <span class="flex w-6">
+            <span class="md:hidden">Limits</span>
+            <span class="hidden w-6 md:flex">
               <Bar used={top()?.used ?? 0} limited={top()?.limited} />
             </span>
             <span class="tabular-nums">{top() ? `${Math.round(top()!.used)}%` : 'reset'}</span>
