@@ -171,7 +171,9 @@ export type {
   WebExtension,
 } from './hooks.ts'
 export {
+  residentProjectView,
   setPageActive,
+  standaloneProjectHref,
   useConversationWidth,
   useExternal,
   usePageActive,

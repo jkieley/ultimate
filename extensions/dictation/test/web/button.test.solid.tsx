@@ -23,7 +23,9 @@ vi.mock('../../../../lib/cues.web.ts', () => ({
 const harness = vi.hoisted(() => ({
   sources: [] as FakeSource[],
   server: undefined as ReturnType<typeof fakeSubscriptions> | undefined,
+  residentProjectView: false,
   status: { available: true } as VoiceStatus,
+  readStatus: vi.fn<() => void>(),
   settings: {
     talk: 'tap',
     shortcut: 'mod+shift+space',
@@ -32,6 +34,12 @@ const harness = vi.hoisted(() => ({
     pauseMs: 700,
   } satisfies DictationSettings,
   transcribe: vi.fn<(request: unknown, source: string | null) => void>(),
+}))
+vi.mock('../../../../web/src/sdk/page.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../web/src/sdk/page.ts')>()),
+  get residentProjectView() {
+    return harness.residentProjectView
+  },
 }))
 vi.mock('../../../../web/src/sdk/client.ts', async () => {
   const { createStore } = await import('../../../../web/src/sdk/store.ts')
@@ -42,8 +50,10 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
   const subscriptions = (harness.server = fakeSubscriptions(harness.sources))
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = input as string
-    if (path === '/api/extensions/dictation/actions/status')
+    if (path === '/api/extensions/dictation/actions/status') {
+      harness.readStatus()
       return Response.json({ result: harness.status })
+    }
     if (path === '/api/extensions/dictation/actions/settings')
       return Response.json({ result: harness.settings })
     if (path === '/api/extensions/dictation/actions/setSettings') {
@@ -184,6 +194,35 @@ function expectPointerDownPrevented(container: HTMLElement, label: string) {
   button!.dispatchEvent(event)
   expect(event.defaultPrevented).toBe(true)
 }
+
+it('opens the resident project’s current view in its own tab without reading mic status', async ({
+  onTestFinished,
+}) => {
+  const original = location.href
+  harness.residentProjectView = true
+  onTestFinished(() => {
+    harness.residentProjectView = false
+    history.replaceState(null, '', original)
+  })
+  history.replaceState(null, '', '/?conversation=7&shell&projectView=https%3A%2F%2Fparent.test')
+  const container = await mount(7, { available: true })
+  const link = container.querySelector('a')!
+  expect(link.textContent?.trim()).toBe('Open project in its own tab to dictate')
+  expect(link.href).toBe(`${location.origin}/?conversation=7`)
+  expect(link.target).toBe('_blank')
+  expect(link.rel).toBe('noopener')
+  expect(container.querySelector('button[data-voice]')).toBeNull()
+
+  history.replaceState(
+    null,
+    '',
+    '/?shell&projectView=https%3A%2F%2Fparent.test&conversation=8#here',
+  )
+  await showConversation(8)
+  expect(link.href).toBe(`${location.origin}/?conversation=8#here`)
+  expect(harness.readStatus).not.toHaveBeenCalled()
+  expect(getUserMedia).not.toHaveBeenCalled()
+})
 
 it('records for an agent and transcribes into the same composer, leaving the editor focused', async ({
   onTestFinished,

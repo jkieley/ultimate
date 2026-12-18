@@ -1,15 +1,19 @@
 import type { ConversationId } from '@earendil-works/pi-durable'
-import { LoaderCircle, Mic, Square, X } from '@lucide/solid'
+import { ExternalLink, LoaderCircle, Mic, Square, X } from '@lucide/solid'
 import { createEffect, createSignal, onCleanup, onSettled, Show } from 'solid-js'
-import { Button } from '@/components/ui/button.solid.tsx'
+import { Button, buttonVariants } from '@/components/ui/button.solid.tsx'
 import {
   api,
+  cn,
   errorMessage,
   events,
+  residentProjectView,
   ROOT,
+  standaloneProjectHref,
   useAction,
   useEvent,
   useNow,
+  useStore,
   writingAs,
 } from '@/sdk/solid'
 import type { Dictation } from '@/sdk/solid'
@@ -36,6 +40,32 @@ const clock = (ms: number) => {
 }
 
 export function VoiceButton(props: DictationProps) {
+  return (
+    <Show when={!residentProjectView} fallback={<StandaloneDictationLink />}>
+      <CaptureButton {...props} />
+    </Show>
+  )
+}
+
+function StandaloneDictationLink() {
+  const href = useStore(standaloneProjectHref)
+  return (
+    <a
+      class={cn(
+        buttonVariants({ size: null, variant: 'ghost' }),
+        'h-6 gap-1 px-1.5 text-[0.6875rem] text-muted-foreground pointer-coarse:h-9',
+      )}
+      href={href()}
+      rel="noopener"
+      target="_blank"
+    >
+      <ExternalLink class="size-3.5" />
+      Open project in its own tab to dictate
+    </a>
+  )
+}
+
+function CaptureButton(props: DictationProps) {
   const id = () => props.conversation
   const status = useAction(StatusAction, null, { conversation: ROOT })
   useEvent('secrets:changed', () => void status.refetch())

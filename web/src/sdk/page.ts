@@ -14,6 +14,13 @@ export function useExternal<T>(get: () => T, subscribe: (notify: () => void) => 
 export const residentProjectView =
   window.top !== window && new URLSearchParams(location.search).has('projectView')
 
+export function standaloneProjectHref() {
+  const url = new URL(location.href)
+  url.searchParams.delete('shell')
+  url.searchParams.delete('projectView')
+  return url.href
+}
+
 const page = createRoot(() => {
   const [active, setActive] = createSignal(!residentProjectView)
   const documentVisible = useExternal(
