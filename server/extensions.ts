@@ -286,6 +286,7 @@ export async function loadExtensions(
   const actions = new Map<string, Record<string, ExtensionAction>>()
   const pollActions = new Map<string, string[]>()
   const settingsReloads = new Set<string>()
+  const agentsReloads = new Set<string>()
   const records = new Map<string, ExtensionInfo>()
   const targets = new Map<string, string>()
   const documents = new Map<string, ConversationDocToken<JsonObject>[]>()
@@ -585,6 +586,7 @@ export async function loadExtensions(
     pollActions.delete(name)
     trace.seal(name, false)
     settingsReloads.delete(name)
+    agentsReloads.delete(name)
   }
   let closed = false
   const settingsFiles = [
@@ -752,6 +754,8 @@ export async function loadExtensions(
           documents.set(name, docs)
           if (module.reloadOnSettings === true) settingsReloads.add(name)
           else settingsReloads.delete(name)
+          if (module.reloadOnAgents === true) agentsReloads.add(name)
+          else agentsReloads.delete(name)
           record.actions = Object.keys(exportedActions)
           installed.set(name, module.order ?? 0)
           record.server = {
@@ -987,6 +991,9 @@ export async function loadExtensions(
     restartRefusal: preparationError,
     prepareLoadBestEffort,
     heldForNewCore,
+    agentsChanged() {
+      if (agentsReloads.size) enqueue(() => reload(new Set(agentsReloads)))
+    },
     async opened() {
       trace.open()
       open = true

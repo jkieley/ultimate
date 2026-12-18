@@ -13,6 +13,7 @@ import {
   useAction,
   useEvent,
   useNow,
+  useSystem,
   writingAs,
 } from '@/sdk/solid'
 import { ReconnectAction, StatusAction } from './refs.ts'
@@ -25,8 +26,10 @@ const settling = (servers: McpServerStatus[] | undefined) => {
 }
 
 function useServers() {
+  const system = useSystem()
   const { data: servers, refetch } = useAction(StatusAction, null, {
     conversation: ROOT,
+    on: () => system()?.extensions.find((extension) => extension.name === 'mcp')?.server?.loadedAt,
     onError: keepLast,
     every: settling,
   })

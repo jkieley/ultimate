@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { useProjectSetup } from './project-setup.ts'
 import { isMissing } from './errors.shared.ts'
+import { extensionLists, parseSettings } from './settings.ts'
 
 export function extensionSettingsFiles(projectRoot: string, userHome = homedir()) {
   return [join(userHome, '.ultimate/settings.json'), join(projectRoot, '.ultimate/settings.json')]
@@ -23,34 +24,18 @@ export async function extensionSettings(projectRoot: string, userHome?: string) 
     let content: string | null = null
     try {
       content = await readFile(path, 'utf8')
-      const settings = JSON.parse(content)
-      if (!settings || typeof settings !== 'object' || Array.isArray(settings))
-        throw new Error('Settings must be a JSON object')
-      if (
-        settings.extensions !== undefined &&
-        (!settings.extensions ||
-          typeof settings.extensions !== 'object' ||
-          Array.isArray(settings.extensions))
-      )
-        throw new Error('extensions must be an object')
+      const settings = parseSettings(content)
+      if (settings.extensions === null) throw new Error('extensions must be an object')
+      const extensions = extensionLists(settings)
       const layer = new Map<string, boolean>()
       for (const [key, enabled] of [
         ['enable', true],
         ['disable', false],
-      ] as const) {
-        const names = settings.extensions?.[key]
-        if (names === undefined) continue
-        if (!Array.isArray(names) || names.some((name) => typeof name !== 'string'))
-          throw new Error(`extensions.${key} must be an array of names`)
-        for (const name of names) layer.set(name, enabled)
-      }
+      ] as const)
+        for (const name of (extensions[key] as string[] | undefined) ?? []) layer.set(name, enabled)
       validLayers.set(path, layer)
     } catch (error) {
       if (isMissing(error)) validLayers.delete(path)
-      else if (error instanceof SyntaxError)
-        notices.push(
-          `${path}: SyntaxError: Fix the invalid JSON in this settings file and save it again.`,
-        )
       else notices.push(`${path}: ${String(error)}`)
     }
     for (const [name, enabled] of validLayers.get(path) ?? []) {

@@ -93,17 +93,21 @@ it('invalidates a connected peer after user configuration and shared model catal
   )
   expect(JSON.stringify(stream.events)).not.toContain('private-se')
   expect(stream.connections()).toBe(1)
+  await writeJson(join(userHome, '.ultimate/settings.json'), {})
 
   const userAgents = join(userHome, '.ultimate/agents')
   const agentsBefore = stream.system().configuration!.agents
   await writeTextAtomically(
     join(userAgents, 'helper.md'),
-    '---\nname: helper\ndescription: Helps\n---\nHelp.\n',
+    '---\nname: shared-helper\ndescription: Helps\nresident: true\n---\nHelp.\n',
   )
   await until(() => stream.system().configuration!.agents > agentsBefore)
+  const resident = () => stream.conversations().find(({ title }) => title === '@shared-helper')
+  await until(() => resident()?.label === 'agent')
   const addedAgents = stream.system().configuration!.agents
   await rename(userAgents, join(home, 'removed-agents'))
   await until(() => stream.system().configuration!.agents > addedAgents)
+  await until(() => resident()?.label === undefined)
 
   const list = async (server: typeof peer) => {
     const response = await fetch(`${server.url}/api/models`)

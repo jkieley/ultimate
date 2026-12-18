@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { ProjectTrustStore } from '@earendil-works/pi-coding-agent'
 import type { JsonObject } from '@earendil-works/pi-durable'
 import { errnoCode, isMissing } from './errors.shared.ts'
+import { readSettings } from './settings.ts'
 
 export function projectDiagnostics(projectRoot: string, userHome = homedir()) {
   const { error } = readDecision(projectRoot, userHome)
@@ -17,13 +18,11 @@ export async function projectSettings(
   report: (message: string) => void = () => {},
 ): Promise<JsonObject> {
   if (!useProjectSetup(projectRoot, userHome)) return {}
+  const path = join(projectRoot, '.ultimate/settings.json')
   try {
-    const value = JSON.parse(await readFile(join(projectRoot, '.ultimate/settings.json'), 'utf8'))
-    if (!value || typeof value !== 'object' || Array.isArray(value))
-      throw new Error('Project settings must be a JSON object')
-    return value
+    return await readSettings(path)
   } catch (error) {
-    if (!isMissing(error)) report(String(error))
+    report(`${path}: ${String(error)}`)
     return {}
   }
 }

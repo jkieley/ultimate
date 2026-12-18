@@ -248,7 +248,7 @@ export const actions = {
     return null
   }),
   refreshCatalog: implementAction(RefreshCatalogAction, async (_args, { host, signal }) => {
-    const { errors } = await host.modelRuntime.refresh({ allowNetwork: true, force: true, signal })
+    const { errors } = await host.refreshModelCatalog(signal)
     return {
       errors: Object.fromEntries([...errors].map(([provider, error]) => [provider, error.message])),
     }

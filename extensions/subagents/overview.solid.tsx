@@ -431,7 +431,12 @@ function MoveMenu(props: {
       <DropdownMenuContent align="end" class="w-64 font-mono">
         <DropdownMenuGroup>
           <DropdownMenuLabel class="section-label">Run {props.label} on</DropdownMenuLabel>
-          <For each={props.view.families} keyed={(item) => item.name}>
+          <For
+            each={props.view.families.filter(
+              (item) => item.global !== null || item.name === props.current,
+            )}
+            keyed={(item) => item.name}
+          >
             {(item) => (
               <DropdownMenuItem
                 aria-label={`Assign ${props.row} ${props.label} to the ${familyTitle(item().name)} family`}

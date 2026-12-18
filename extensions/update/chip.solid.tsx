@@ -47,8 +47,15 @@ const updatedOf = (state: UpdateState) => (state.behind === 0 ? state.updated : 
 const owesInstallOrRestart = (state: UpdateState) =>
   !state.behind && (state.install || state.restart)
 
-const useUpdateState = () =>
-  useAction(StateAction, null, { conversation: ROOT, onError: keepLast, every: 60_000 })
+function useUpdateState() {
+  const system = useSystem()
+  return useAction(StateAction, null, {
+    conversation: ROOT,
+    on: () => [system()?.configuration?.settings, system()?.code.coreStale],
+    onError: keepLast,
+    every: 60_000,
+  })
+}
 
 function useUpdateControls(refetch: () => Promise<unknown>) {
   const [busy, setBusy] = createSignal(false)

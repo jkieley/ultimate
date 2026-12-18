@@ -108,6 +108,7 @@ export async function createSystem(
   processInfo: { activationError?: string } = {},
   origins: () => string[] = () => [],
   web: () => SystemInfo['web'] = () => ({ id: '', changed: [] }),
+  agentsChanged?: () => void,
 ) {
   const startedAt = new Date().toISOString()
   let coreStale = false
@@ -212,6 +213,7 @@ export async function createSystem(
   const configChanges = new Set<'settings' | 'agents'>()
   const publishConfiguration = batch(100, () => {
     for (const key of configChanges) configuration[key]++
+    if (configChanges.has('agents')) agentsChanged?.()
     configChanges.clear()
     rebuiltOnOpen('open reads configuration again', changed())
   })
