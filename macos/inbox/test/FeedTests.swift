@@ -11,7 +11,7 @@ struct FeedTests {
     }
 
     private static func baselineAndReconnect() {
-        var state = InboxState()
+        var state = InboxState(startedAt: 15)
         let project = Project(id: "one", name: "One", root: "/one", port: 4747)
         let backlog = item("old", at: 10)
         let recent = item("new", at: 20)
@@ -35,8 +35,7 @@ struct FeedTests {
         precondition(state.groups == [InboxGroup(project: restarted, items: [backlog, renamed, latest])])
 
         let other = Project(id: "two", name: "Two", root: "/two", port: 4749)
-        precondition(state.update(other, items: []).isEmpty)
-        precondition(state.update(other, items: [recent]).map(\.item) == [recent])
+        precondition(state.update(other, items: [backlog, recent]).map(\.item) == [recent])
     }
 
     private static func sorting() {

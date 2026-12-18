@@ -32,6 +32,8 @@ What Ultimate is and why it exists, in plain words: [danielgriesser.com/ultimate
   to every project.
 - **Built-ins you switch on and off.** A fresh Ultimate is Pi's coding agent with its built-ins: subagents, goals,
   documents, automations, remote access and the rest ship in the clone (see "Building blocks" below).
+- **Inbox on your Mac.** The [native menu bar companion](macos/inbox/README.md) shows what waits on you across local
+  projects and sends macOS notifications that open the exact item in Chrome.
 - **A forest of conversation trees.** Talk to @ultimate in its conversation: it starts coordinator branches that do
   the work and report back (see "How work is organised" below).
 - **You can build whole applications in it, too.** A surface is a full-screen app next to the docked agent.

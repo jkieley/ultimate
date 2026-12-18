@@ -75,8 +75,13 @@ struct InboxState {
         let root: String
     }
 
+    private let startedAt: Double
     private var visible: [String: InboxGroup] = [:]
     private var seen: [Identity: Set<String>] = [:]
+
+    init(startedAt: Double = Date.now.timeIntervalSince1970 * 1000) {
+        self.startedAt = startedAt
+    }
 
     var groups: [InboxGroup] {
         visible.values.sorted { a, b in
@@ -95,12 +100,9 @@ struct InboxState {
         visible[project.id] = InboxGroup(project: project, items: ordered)
         guard let ordered else { return [] }
         let identity = Identity(id: project.id, root: project.root)
-        guard seen[identity] != nil else {
-            seen[identity] = Set(ordered.map(\.key))
-            return []
-        }
         return ordered.compactMap { item in
-            seen[identity, default: []].insert(item.key).inserted ? InboxChange(project: project, item: item) : nil
+            let isNew = seen[identity, default: []].insert(item.key).inserted
+            return isNew && item.at > startedAt ? InboxChange(project: project, item: item) : nil
         }
     }
 }
