@@ -1,72 +1,233 @@
 import AppKit
 import Carbon
+import CryptoKit
+import Darwin
 
 @MainActor
 enum Chrome {
-    private static let bundleID = "com.google.Chrome"
+    static func pairing() async throws -> ChromePairing {
+        let pairing = try ChromeTargets.pairing(await scan())
+        try await Task.detached { try pairing.origin.requireRegisteredListener() }.value
+        return pairing
+    }
 
     static func jump(
-        port: Int, project: String, key: String
+        to target: RunningProject, key: String, at: Double, paired: ChromeController?, feed: InboxFeed
     ) async throws {
-        guard ChromeOrigin("http://ultimate.localhost:\(port)", port: port) != nil else {
-            throw ChromeError.invalidPort
+        let jump = try ChromeTargets.jump(to: target.project, paired: paired, tabs: await scan())
+        let source: RunningProject?
+        if jump.usesPairing {
+            source = try await feed.verifyOrigin(port: jump.origin.port)
+            let refreshed = try await feed.resolve(projectID: target.project.id, key: key, at: at)
+            guard refreshed == target else { throw InboxLookupError.unavailable }
+            try ChromeTargets.recheck(jump, to: target.project, paired: paired, tabs: await scan())
+        } else {
+            source = nil
         }
-        let workspace = NSWorkspace.shared
-        guard workspace.urlForApplication(withBundleIdentifier: bundleID) != nil else {
+        let link = try jump.link(to: target.project, key: key).absoluteString
+        let directory = feed.projectsDirectory
+        let checkRegistration: @Sendable () throws -> Void = {
+            let projects = RunningProject.discover(in: directory)
+            try target.requireCurrent(in: projects)
+            try source?.requireCurrent(in: projects)
+            try jump.origin.requireRegisteredListener()
+        }
+        let process = jump.tab.controller.process
+        try await Task.detached(priority: .userInitiated) {
+            try ChromeEvents(process).focus(jump, checkRegistration: checkRegistration)
+        }.value
+        let app = try process.application()
+        guard app.isActive || app.activate() else { throw ChromeError.cannotActivate }
+        try await Task.detached(priority: .userInitiated) {
+            try ChromeTargets.recheck(jump, to: target.project, paired: paired, tabs: snapshot())
+            try ChromeEvents(process).navigate(jump.tab, to: link, checkRegistration: checkRegistration)
+        }.value
+    }
+
+    private static func scan() async throws -> [ChromeTab] {
+        guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: ChromeProcess.bundleID) != nil else {
             throw ChromeError.notInstalled
         }
-        let pids = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-            .filter { $0.activationPolicy == .regular && !$0.isTerminated }
-            .map(\.processIdentifier)
-        let candidates = try await Task.detached(priority: .userInitiated) {
-            try pids.flatMap { try ChromeEvents(pid: $0).candidates(port: port) }
-        }.value
-        let candidate = try ChromeTargets.window(project: project, port: port, candidates)
-        let link = try await Task.detached(priority: .userInitiated) {
-            try ChromeEvents(pid: candidate.pid).focus(candidate, key: key)
-        }.value
-        guard let app = NSRunningApplication(processIdentifier: candidate.pid), !app.isTerminated,
-              app.isActive || app.activate() else { throw ChromeError.cannotActivate }
-        try await Task.detached(priority: .userInitiated) {
-            try ChromeEvents(pid: candidate.pid).navigate(candidate, to: link)
-        }.value
+        return try await Task.detached(priority: .userInitiated) { try snapshot() }.value
+    }
+
+    private nonisolated static func snapshot() throws -> [ChromeTab] {
+        let processes = try ChromeProcess.running()
+        let tabs = try processes.flatMap { try ChromeEvents($0).tabs() }
+        guard try ChromeProcess.running() == processes else { throw ChromeError.tabChanged }
+        return tabs
     }
 }
 
-struct ChromeCandidate: Equatable, Sendable {
+struct ChromeProcess: Hashable, Sendable {
+    static let bundleID = "com.google.Chrome"
+
     let pid: pid_t
+    let startedAt: UInt64
+
+    static func running() throws -> Set<Self> {
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .filter { $0.activationPolicy == .regular && !$0.isTerminated }
+        let processes = try apps.map { try identify($0.processIdentifier) }
+        guard Set(processes.map(\.pid)).count == processes.count else { throw ChromeError.invalidReply }
+        return Set(processes)
+    }
+
+    static func identify(_ pid: pid_t) throws -> Self {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+              info.pbi_pid == UInt32(pid), info.pbi_start_tvsec > 0 else { throw ChromeError.tabChanged }
+        return Self(pid: pid, startedAt: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+    }
+
+    func application() throws -> NSRunningApplication {
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+              app.bundleIdentifier == Self.bundleID, app.activationPolicy == .regular,
+              try Self.identify(pid) == self else { throw ChromeError.tabChanged }
+        return app
+    }
+}
+
+struct ChromeController: Equatable, Sendable {
+    let process: ChromeProcess
     let windowID: String
     let tabID: String
+}
+
+struct ChromeTab: Sendable {
+    let controller: ChromeController
     let url: String
+    let isActive: Bool
+
+    var origin: ChromeOrigin? { ChromeOrigin(url) }
+
+    func samePage(as other: Self) -> Bool {
+        controller == other.controller && url.utf8.elementsEqual(other.url.utf8)
+    }
+}
+
+struct ChromePairing: Sendable {
+    let tab: ChromeTab
     let origin: ChromeOrigin
+    let digest: String
+
+    func recheck(_ current: Self) throws {
+        guard tab.samePage(as: current.tab) else { throw ChromeError.tabChanged }
+    }
+}
+
+struct ChromeJump: Sendable {
+    let tab: ChromeTab
+    let origin: ChromeOrigin
+    let usesPairing: Bool
+
+    func link(to project: Project, key: String) throws -> URL {
+        if usesPairing {
+            guard let destination = ChromeOrigin("http://127.0.0.1:\(project.port)") else {
+                throw ChromeError.invalidPort
+            }
+            return try destination.inboxURL(key: key)
+        }
+        return try origin.inboxURL(key: key)
+    }
 }
 
 enum ChromeTargets {
-    static func window(project: String, port: Int, _ candidates: [ChromeCandidate]) throws -> ChromeCandidate {
-        if candidates.isEmpty { throw ChromeError.noWindow(project, port) }
-        if candidates.count > 1 {
-            throw ChromeError.multipleWindows(project, port, candidates.count)
+    static func pairing(_ tabs: [ChromeTab]) throws -> ChromePairing {
+        let prefix = "ultimate-inbox-pair="
+        let marked = tabs.compactMap { tab -> (ChromeTab, Substring)? in
+            guard let hash = tab.url.firstIndex(of: "#") else { return nil }
+            let fragment = tab.url[tab.url.index(after: hash)...]
+            guard fragment.hasPrefix(prefix) else { return nil }
+            return (tab, fragment.dropFirst(prefix.count))
         }
-        return candidates[0]
+        guard marked.count <= 1 else { throw ChromeError.multipleMarkers }
+        guard let (tab, nonce) = marked.first, tab.isActive, let origin = tab.origin,
+              nonce.utf8.count == 48,
+              nonce.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw ChromeError.noMarker
+        }
+        let digest = SHA256.hash(data: Data(nonce.utf8)).map { String(format: "%02x", $0) }.joined()
+        return ChromePairing(tab: tab, origin: origin, digest: digest)
+    }
+
+    static func jump(to project: Project, paired: ChromeController?, tabs: [ChromeTab]) throws -> ChromeJump {
+        let exact = tabs.compactMap { tab -> ChromeJump? in
+            guard let origin = tab.origin, origin.port == project.port else { return nil }
+            return ChromeJump(tab: tab, origin: origin, usesPairing: false)
+        }
+        guard exact.count <= 1 else { throw ChromeError.multipleWindows(project.name, project.port, exact.count) }
+        if let exact = exact.first { return exact }
+        if let paired {
+            let matches = tabs.filter { $0.controller == paired }
+            guard matches.count == 1, let tab = matches.first, tab.isActive, let origin = tab.origin else {
+                throw ChromeError.pairedTabUnavailable
+            }
+            return ChromeJump(tab: tab, origin: origin, usesPairing: true)
+        }
+        throw ChromeError.noWindow(project.name, project.port)
+    }
+
+    static func recheck(
+        _ jump: ChromeJump, to project: Project, paired: ChromeController?, tabs: [ChromeTab]
+    ) throws {
+        let current = try self.jump(to: project, paired: paired, tabs: tabs)
+        guard current.usesPairing == jump.usesPairing, jump.tab.samePage(as: current.tab) else { throw ChromeError.tabChanged }
     }
 }
 
-struct ChromeOrigin: Equatable, Sendable {
+struct ChromeOrigin: Sendable {
+    let port: Int
     let url: URL
 
-    init?(_ tabURL: String, port: Int) {
-        guard (1...65_535).contains(port),
-              let components = URLComponents(string: tabURL),
+    init?(_ tabURL: String) {
+        guard let components = URLComponents(string: tabURL),
               components.scheme?.lowercased() == "http",
               let host = components.host?.lowercased(),
               ["ultimate.localhost", "127.0.0.1", "localhost", "[::1]"].contains(host),
-              let separator = tabURL.range(of: "://"),
-              (components.port ?? 80) == port else { return nil }
+              let separator = tabURL.range(of: "://") else { return nil }
+        let port = components.port ?? 80
         let authority = host + (components.port.map { ":\($0)" } ?? "")
-        let origin = port == 80 ? "http://\(host)" : "http://\(authority)"
-        guard tabURL[separator.upperBound...].prefix(while: { !"/?#".contains($0) }).lowercased() == authority,
-              let url = URL(string: origin) else { return nil }
+        guard (1...65_535).contains(port),
+              tabURL[separator.upperBound...].prefix(while: { !"/?#".contains($0) }).lowercased() == authority,
+              let url = URL(string: port == 80 ? "http://\(host)" : "http://\(authority)") else {
+            return nil
+        }
+        self.port = port
         self.url = url
+    }
+
+    func requireRegisteredListener() throws {
+        if url.host() == "127.0.0.1" { return }
+        guard url.host() != "::1", ipv6LoopbackRefused(port: port) else {
+            throw InboxLookupError.unusableOrigin
+        }
+    }
+
+    private func ipv6LoopbackRefused(port: Int) -> Bool {
+        let socket = Darwin.socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP)
+        guard socket >= 0 else { return false }
+        defer { _ = close(socket) }
+        guard fcntl(socket, F_SETFL, O_NONBLOCK) == 0 else { return false }
+        var address = sockaddr_in6()
+        address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        address.sin6_family = sa_family_t(AF_INET6)
+        address.sin6_port = UInt16(port).bigEndian
+        address.sin6_addr = in6addr_loopback
+        let connected = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+            }
+        }
+        guard connected != 0 else { return false }
+        if errno == ECONNREFUSED { return true }
+        guard errno == EINPROGRESS else { return false }
+        var pending = pollfd(fd: socket, events: Int16(POLLOUT), revents: 0)
+        var error: Int32 = 0
+        var size = socklen_t(MemoryLayout<Int32>.size)
+        return poll(&pending, 1, 100) == 1 &&
+            getsockopt(socket, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == ECONNREFUSED
     }
 
     func inboxURL(key: String) throws -> URL {
@@ -81,6 +242,7 @@ struct ChromeOrigin: Equatable, Sendable {
 
 enum ChromeError: LocalizedError {
     case invalidPort, notInstalled, automationDenied, invalidReply, tabChanged, cannotActivate, cannotOpen
+    case noMarker, multipleMarkers, pairedTabUnavailable
     case script(Int)
     case noWindow(String, Int)
     case multipleWindows(String, Int, Int)
@@ -91,12 +253,15 @@ enum ChromeError: LocalizedError {
         case .notInstalled: "Google Chrome was not found. Install Google Chrome to open the Ultimate Inbox."
         case .automationDenied: "Ultimate Inbox cannot control Google Chrome. Allow Google Chrome under Ultimate Inbox in System Settings → Privacy & Security → Automation, then try again."
         case .invalidReply: "Google Chrome did not return its windows or tabs. Open the project in Chrome and try again."
-        case .tabChanged: "The matching Chrome tab changed while opening the Inbox. Try again."
+        case .tabChanged: "Chrome changed while checking for an Ultimate window. Try again."
+        case .noMarker: "Run “Pair this window with native Inbox” in Ultimate and leave that tab active."
+        case .multipleMarkers: "More than one Chrome tab is marked. Close the extra marked tabs and try again."
+        case .pairedTabUnavailable: "The paired tab isn’t active on a local Ultimate project. Return to it or pair again."
         case .cannotActivate: "The matching Chrome window could not be brought forward. Open the window manually and try again."
         case .cannotOpen: "The Ultimate Inbox could not be opened in Google Chrome. Open the project in Chrome and try again."
         case .script(let code): "Google Chrome could not open the Ultimate Inbox (Apple Event error \(code)). Open the project in Chrome and try again."
         case .noWindow(let project, let port):
-            "No Google Chrome window is open for \(project). Open http://ultimate.localhost:\(port) in Google Chrome, then try again."
+            "No Google Chrome window is open for \(project). Open http://ultimate.localhost:\(port) in Google Chrome or pair an Ultimate window, then try again."
         case .multipleWindows(let project, let port, let count):
             "Google Chrome has \(count) windows or tabs open for \(project) on port \(port). Close the extra ones, then try again."
         }
@@ -106,65 +271,84 @@ enum ChromeError: LocalizedError {
 private typealias Descriptor = NSAppleEventDescriptor
 
 private struct ChromeEvents {
-    let pid: pid_t
+    let process: ChromeProcess
     let target: Descriptor
 
-    init(pid: pid_t) throws {
-        self.pid = pid
-        target = Descriptor(processIdentifier: pid)
+    init(_ process: ChromeProcess) throws {
+        _ = try process.application()
+        self.process = process
+        target = Descriptor(processIdentifier: process.pid)
         let permission = AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, true)
         guard permission == noErr else { throw Self.error(Int(permission)) }
     }
 
-    func candidates(port: Int) throws -> [ChromeCandidate] {
-        let urlCode = code("URL ")
-        return try windows().flatMap { window in
+    func tabs() throws -> [ChromeTab] {
+        var windowIDs: Set<String> = []
+        var tabs: [ChromeTab] = []
+        for window in try elements(cWindow, in: .null()) {
             let windowID = try identifier(of: window)
-            return try elements(code("CrTb"), in: window).compactMap { tab -> ChromeCandidate? in
-                guard let url = try tabURL(urlCode, of: tab), let origin = ChromeOrigin(url, port: port) else {
-                    return nil
-                }
-                return ChromeCandidate(
-                    pid: pid, windowID: windowID, tabID: try identifier(of: tab), url: url, origin: origin
-                )
+            guard windowIDs.insert(windowID).inserted else { throw ChromeError.invalidReply }
+            let window = try identified(cWindow, windowID, in: .null())
+            let elements = try elements(code("CrTb"), in: window)
+            if elements.isEmpty { continue }
+            let activeID = try identifier(of: property(code("acTa"), of: window))
+            var tabIDs: Set<String> = []
+            for element in elements {
+                let tabID = try identifier(of: element)
+                guard tabIDs.insert(tabID).inserted else { throw ChromeError.invalidReply }
+                let tab = try identified(code("CrTb"), tabID, in: window)
+                guard let url = try tabURL(of: tab) else { continue }
+                tabs.append(ChromeTab(
+                    controller: ChromeController(process: process, windowID: windowID, tabID: tabID),
+                    url: url, isActive: activeID == tabID
+                ))
             }
+            guard tabIDs.contains(activeID) else { throw ChromeError.tabChanged }
         }
+        _ = try process.application()
+        return tabs
     }
 
-    func focus(_ candidate: ChromeCandidate, key: String) throws -> String {
-        let (window, tab, url) = try locate(candidate)
+    func focus(_ jump: ChromeJump, checkRegistration: () throws -> Void) throws {
+        let candidate = jump.tab
+        let window = try identified(cWindow, candidate.controller.windowID, in: .null())
+        let tab = try identified(code("CrTb"), candidate.controller.tabID, in: window)
         let active = try property(code("acTa"), of: window)
-        if try identifier(of: active) != candidate.tabID {
+        if try identifier(of: active) != candidate.controller.tabID {
+            guard !jump.usesPairing else { throw ChromeError.tabChanged }
+            try checkRegistration()
+            try checkTab(candidate, window: window, tab: tab, requireActive: false)
             try set(active, to: tab)
-            guard try identifier(of: active) == candidate.tabID else { throw ChromeError.tabChanged }
         }
+        try checkRegistration()
+        try checkTab(candidate, window: window, tab: tab, requireActive: true)
         try set(property(code("pidx"), of: window), to: Descriptor(int32: 1))
-        guard try tabURL(code("URL "), of: tab) == url else { throw ChromeError.tabChanged }
-        return try candidate.origin.inboxURL(key: key).absoluteString
     }
 
-    func navigate(_ candidate: ChromeCandidate, to link: String) throws {
-        let (_, tab, _) = try locate(candidate)
+    func navigate(_ candidate: ChromeTab, to link: String, checkRegistration: () throws -> Void) throws {
+        let window = try identified(cWindow, candidate.controller.windowID, in: .null())
+        let tab = try identified(code("CrTb"), candidate.controller.tabID, in: window)
+        try checkRegistration()
+        try checkTab(candidate, window: window, tab: tab, requireActive: true)
         try set(property(code("URL "), of: tab), to: Descriptor(string: link))
     }
 
-    private func windows() throws -> [Descriptor] {
-        try elements(cWindow, in: .null())
+    private func checkTab(
+        _ candidate: ChromeTab, window: Descriptor, tab: Descriptor, requireActive: Bool
+    ) throws {
+        _ = try process.application()
+        guard try identifier(of: window) == candidate.controller.windowID,
+              try identifier(of: tab) == candidate.controller.tabID,
+              try !requireActive || identifier(of: property(code("acTa"), of: window)) == candidate.controller.tabID,
+              let url = try tabURL(of: tab), url.utf8.elementsEqual(candidate.url.utf8) else { throw ChromeError.tabChanged }
     }
 
-    private func locate(_ candidate: ChromeCandidate) throws -> (Descriptor, Descriptor, String) {
-        guard let window = try windows().first(where: { try identifier(of: $0) == candidate.windowID }),
-              let tab = try elements(code("CrTb"), in: window).first(where: {
-                  try identifier(of: $0) == candidate.tabID
-              }),
-              let url = try tabURL(code("URL "), of: tab), url == candidate.url else {
-            throw ChromeError.tabChanged
-        }
-        return (window, tab, url)
+    private func identified(_ kind: DescType, _ id: String, in container: Descriptor) throws -> Descriptor {
+        try object(kind, in: container, form: UInt32(formUniqueID), key: Descriptor(string: id))
     }
 
     private func identifier(of element: Descriptor) throws -> String {
-        guard let value = try get(code("ID  "), of: element).stringValue else { throw ChromeError.invalidReply }
+        guard let value = try get(code("ID  "), of: element).stringValue, !value.isEmpty else { throw ChromeError.invalidReply }
         return value
     }
 
@@ -184,8 +368,8 @@ private struct ChromeEvents {
         }
     }
 
-    private func tabURL(_ code: DescType, of tab: Descriptor) throws -> String? {
-        let url = try get(code, of: tab)
+    private func tabURL(of tab: Descriptor) throws -> String? {
+        let url = try get(code("URL "), of: tab)
         if url.descriptorType == typeNull || (url.descriptorType == typeType && url.typeCodeValue == self.code("msng")) {
             return nil
         }
@@ -204,6 +388,7 @@ private struct ChromeEvents {
     }
 
     private func set(_ specifier: Descriptor, to value: Descriptor) throws {
+        _ = try process.application()
         _ = try send(kAESetData, to: specifier, data: value)
     }
 

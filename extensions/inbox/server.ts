@@ -31,7 +31,15 @@ import { Standing } from '../subagents/api.ts'
 import { Messages } from '../messages/api.ts'
 import { RunFailed } from './api.ts'
 import { inboxItems, kindOf, plainTitleOf, waitsOnUser } from './items.shared.ts'
-import { AddAction, InboxDoc, DoneAction, WaitingAction } from './refs.ts'
+import { pairingOriginPort } from './pairing.shared.ts'
+import {
+  AddAction,
+  ArmWindowPairingAction,
+  ClaimWindowPairingAction,
+  InboxDoc,
+  DoneAction,
+  WaitingAction,
+} from './refs.ts'
 import type { Item } from './refs.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
 
@@ -208,7 +216,47 @@ export const pollActions = ['waiting']
 const field = (args: unknown, name: string) =>
   args && typeof args === 'object' ? (args as Record<string, unknown>)[name] : undefined
 
+const windowPairingLifetimeMs = 90_000
+const windowPairings = new Map<string, { digest: string; expiresAt: number }>()
+
+async function windowPairingOrigin(host: ExtensionHost, args: unknown) {
+  const origin = field(args, 'origin')
+  if (typeof origin !== 'string') return undefined
+  const port = pairingOriginPort(origin)
+  if (!port || port !== (new URL(host.system().process.url).port || '80')) return undefined
+  const project = (await host.projects()).find((candidate) => candidate.current)
+  if (project?.root !== host.projectRoot || project.running?.url !== `http://127.0.0.1:${port}`)
+    return undefined
+  return origin
+}
+
 export const actions = {
+  armWindowPairing: implementAction(ArmWindowPairingAction, async (args, { host }) => {
+    const digest = field(args, 'digest')
+    if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest))
+      throw new Error(
+        'Window pairing requires a lowercase SHA-256 digest. Run the pairing command again.',
+      )
+    const origin = await windowPairingOrigin(host, args)
+    if (!origin) throw new Error('Open the local Ultimate app window to pair with native Inbox.')
+    const expiresAt = Date.now() + windowPairingLifetimeMs
+    windowPairings.set(origin, { digest, expiresAt })
+    return { expiresAt }
+  }),
+  claimWindowPairing: implementAction(ClaimWindowPairingAction, async (args, { host }) => {
+    if (field(args, 'projectRoot') !== host.projectRoot) return false
+    const origin = await windowPairingOrigin(host, args)
+    if (!origin) return false
+    const ticket = windowPairings.get(origin)
+    if (!ticket) return false
+    if (Date.now() >= ticket.expiresAt) {
+      windowPairings.delete(origin)
+      return false
+    }
+    if (field(args, 'digest') !== ticket.digest) return false
+    windowPairings.delete(origin)
+    return true
+  }),
   add: implementAction(AddAction, (args, { host }) =>
     host
       .harness()

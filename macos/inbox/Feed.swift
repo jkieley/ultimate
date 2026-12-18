@@ -7,6 +7,10 @@ struct Project: Equatable, Sendable {
     let name: String
     let root: String
     let port: Int
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.id.utf8.elementsEqual(b.id.utf8) && a.root.utf8.elementsEqual(b.root.utf8) && a.name == b.name && a.port == b.port
+    }
 }
 
 struct InboxItem: Decodable, Equatable, Sendable {
@@ -61,6 +65,16 @@ struct RunningProject: Equatable, Sendable {
         }
     }
 
+    static func registered(port: Int, in projects: [Self]) throws -> Self {
+        let matches = projects.filter { $0.project.port == port }
+        guard matches.count == 1, let project = matches.first else { throw InboxLookupError.unavailable }
+        return project
+    }
+
+    func requireCurrent(in projects: [Self]) throws {
+        guard try Self.registered(port: project.port, in: projects) == self else { throw InboxLookupError.unavailable }
+    }
+
     private static func decode<T: Decodable>(_ type: T.Type, at url: URL) -> T? {
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
               values.isRegularFile == true, values.isSymbolicLink == false,
@@ -107,13 +121,15 @@ struct InboxState {
     }
 }
 
-private enum InboxLookupError: LocalizedError {
-    case unavailable, noLongerWaiting
+enum InboxLookupError: LocalizedError {
+    case unavailable, noLongerWaiting, unusableOrigin, pairingRejected
 
     var errorDescription: String? {
         switch self {
         case .unavailable: "This Ultimate project is offline or unreachable."
         case .noLongerWaiting: "This item is no longer waiting."
+        case .unusableOrigin: "The Chrome tab isn’t on a registered, running local Ultimate project. Open one and try again."
+        case .pairingRejected: "The pairing request expired or was rejected. Run “Pair this window with native Inbox” in Ultimate and try again."
         }
     }
 }
@@ -165,6 +181,15 @@ private enum InboxClient {
         )
     }
 
+    static func claimWindowPairing(
+        _ project: Project, origin: String, digest: String, session: URLSession
+    ) async throws {
+        let claimed: Bool = try await call(
+            "claimWindowPairing", project: project, args: ["origin": origin, "digest": digest], timeout: 4, session: session
+        )
+        guard claimed else { throw InboxLookupError.pairingRejected }
+    }
+
     private static func call<Result: Decodable>(
         _ action: String, project: Project, args: [String: String], timeout: TimeInterval, session: URLSession
     ) async throws -> Result {
@@ -193,7 +218,7 @@ final class InboxFeed {
         let task: Task<Void, Never>
     }
 
-    private let directory: URL
+    let projectsDirectory: URL
     private let changed: @MainActor ([InboxGroup], [InboxChange]) -> Void
     private let session = InboxClient.session()
     private var discovery: Task<Void, Never>?
@@ -202,7 +227,7 @@ final class InboxFeed {
     private var published: [InboxGroup]?
 
     init(projectsDirectory: URL, changed: @escaping @MainActor ([InboxGroup], [InboxChange]) -> Void) {
-        self.directory = projectsDirectory
+        self.projectsDirectory = projectsDirectory
         self.changed = changed
     }
 
@@ -243,9 +268,12 @@ final class InboxFeed {
         published = nil
     }
 
-    func resolve(projectID: String, key: String, at: Double) async throws -> Project {
-        let find = { RunningProject.discover(in: self.directory).first { $0.project.id == projectID } }
-        guard let running = find() else { throw InboxLookupError.unavailable }
+    func resolve(projectID: String, key: String, at: Double) async throws -> RunningProject {
+        let projects = RunningProject.discover(in: projectsDirectory)
+        guard let running = projects.first(where: { $0.project.id.utf8.elementsEqual(projectID.utf8) }) else {
+            throw InboxLookupError.unavailable
+        }
+        try running.requireCurrent(in: projects)
         let snapshot: InboxClient.Snapshot
         do {
             snapshot = try await InboxClient.read(running.project, since: nil, session: session)
@@ -254,15 +282,41 @@ final class InboxFeed {
             throw InboxLookupError.unavailable
         }
         try Task.checkCancellation()
-        guard find() == running else { throw InboxLookupError.unavailable }
-        guard snapshot.items.contains(where: { $0.key == key && $0.at == at }) else {
+        try requireCurrent(running)
+        guard snapshot.items.contains(where: { $0.key.utf8.elementsEqual(key.utf8) && $0.at == at }) else {
             throw InboxLookupError.noLongerWaiting
         }
-        return running.project
+        return running
+    }
+
+    func verifyOrigin(port: Int) async throws -> RunningProject {
+        do {
+            let running = try RunningProject.registered(port: port, in: RunningProject.discover(in: projectsDirectory))
+            _ = try await InboxClient.read(running.project, since: nil, session: session)
+            try requireCurrent(running)
+            return running
+        } catch {
+            try Task.checkCancellation()
+            throw InboxLookupError.unusableOrigin
+        }
+    }
+
+    func claimWindowPairing(_ running: RunningProject, origin: String, digest: String) async throws {
+        try requireCurrent(running)
+        do {
+            try await InboxClient.claimWindowPairing(running.project, origin: origin, digest: digest, session: session)
+        } catch {
+            try Task.checkCancellation()
+            throw InboxLookupError.pairingRejected
+        }
+    }
+
+    func requireCurrent(_ running: RunningProject) throws {
+        try running.requireCurrent(in: RunningProject.discover(in: projectsDirectory))
     }
 
     private func reconcile(force: Bool) {
-        let sources = RunningProject.discover(in: directory)
+        let sources = RunningProject.discover(in: projectsDirectory)
         let current = Dictionary(uniqueKeysWithValues: sources.map { ($0.project.id, $0) })
         for (id, worker) in workers where current[id] != worker.source {
             worker.task.cancel()

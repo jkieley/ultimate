@@ -7,6 +7,7 @@ struct FeedTests {
         baselineAndReconnect()
         sorting()
         try discovery()
+        try currentRegistration()
         print("Inbox feed tests passed")
     }
 
@@ -76,6 +77,22 @@ struct FeedTests {
         try fixture("stopped", lock: nil)
         let project = Project(id: "healthy", name: "Project healthy", root: "/healthy", port: 4747)
         precondition(RunningProject.discover(in: directory) == [RunningProject(project: project, pid: getpid())])
+    }
+
+    private static func currentRegistration() throws {
+        let project = Project(id: "a", name: "A", root: "/caf\u{e9}", port: 4747)
+        let registered = RunningProject(project: project, pid: 100)
+        let differentRoot = RunningProject(project: Project(id: "a", name: "A", root: "/cafe\u{301}", port: 4747), pid: 100)
+        let restarted = RunningProject(project: project, pid: 101)
+        let found = try RunningProject.registered(port: 4747, in: [registered])
+        precondition(found == registered)
+        try registered.requireCurrent(in: [found])
+        for projects in [[], [differentRoot], [restarted], [registered, differentRoot]] {
+            do {
+                try registered.requireCurrent(in: projects)
+                preconditionFailure("A changed or ambiguous registration was accepted")
+            } catch InboxLookupError.unavailable {}
+        }
     }
 
     private static func item(_ key: String, title: String = "Waiting", at: Double) -> InboxItem {
