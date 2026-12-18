@@ -6,7 +6,9 @@ import Darwin
 @MainActor
 enum Chrome {
     static func pairing() async throws -> ChromePairing {
-        try ChromeTargets.pairing(await scan())
+        let pairing = try ChromeTargets.pairing(await scan())
+        try await Task.detached { try pairing.origin.requireRegisteredListener() }.value
+        return pairing
     }
 
     static func jump(
@@ -22,21 +24,22 @@ enum Chrome {
         } else {
             source = nil
         }
-        let link = try jump.origin.inboxURL(port: target.project.port, key: key).absoluteString
+        let link = try jump.link(to: target.project, key: key).absoluteString
         let directory = feed.projectsDirectory
         let checkRegistration: @Sendable () throws -> Void = {
             let projects = RunningProject.discover(in: directory)
             try target.requireCurrent(in: projects)
             try source?.requireCurrent(in: projects)
+            try jump.origin.requireRegisteredListener()
         }
         let process = jump.tab.controller.process
         try await Task.detached(priority: .userInitiated) {
             try ChromeEvents(process).focus(jump, checkRegistration: checkRegistration)
         }.value
-        try checkRegistration()
         let app = try process.application()
         guard app.isActive || app.activate() else { throw ChromeError.cannotActivate }
         try await Task.detached(priority: .userInitiated) {
+            try ChromeTargets.recheck(jump, to: target.project, paired: paired, tabs: snapshot())
             try ChromeEvents(process).navigate(jump.tab, to: link, checkRegistration: checkRegistration)
         }.value
     }
@@ -45,10 +48,12 @@ enum Chrome {
         guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: ChromeProcess.bundleID) != nil else {
             throw ChromeError.notInstalled
         }
+        return try await Task.detached(priority: .userInitiated) { try snapshot() }.value
+    }
+
+    private nonisolated static func snapshot() throws -> [ChromeTab] {
         let processes = try ChromeProcess.running()
-        let tabs = try await Task.detached(priority: .userInitiated) {
-            try processes.flatMap { try ChromeEvents($0).tabs() }
-        }.value
+        let tabs = try processes.flatMap { try ChromeEvents($0).tabs() }
         guard try ChromeProcess.running() == processes else { throw ChromeError.tabChanged }
         return tabs
     }
@@ -116,6 +121,16 @@ struct ChromeJump: Sendable {
     let tab: ChromeTab
     let origin: ChromeOrigin
     let usesPairing: Bool
+
+    func link(to project: Project, key: String) throws -> URL {
+        if usesPairing {
+            guard let destination = ChromeOrigin("http://127.0.0.1:\(project.port)") else {
+                throw ChromeError.invalidPort
+            }
+            return try destination.inboxURL(key: key)
+        }
+        return try origin.inboxURL(key: key)
+    }
 }
 
 enum ChromeTargets {
@@ -183,10 +198,40 @@ struct ChromeOrigin: Sendable {
         self.url = url
     }
 
-    func inboxURL(port: Int, key: String) throws -> URL {
-        guard (1...65_535).contains(port) else { throw ChromeError.invalidPort }
+    func requireRegisteredListener() throws {
+        if url.host() == "127.0.0.1" { return }
+        guard url.host() != "::1", ipv6LoopbackRefused(port: port) else {
+            throw InboxLookupError.unusableOrigin
+        }
+    }
+
+    private func ipv6LoopbackRefused(port: Int) -> Bool {
+        let socket = Darwin.socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP)
+        guard socket >= 0 else { return false }
+        defer { _ = close(socket) }
+        guard fcntl(socket, F_SETFL, O_NONBLOCK) == 0 else { return false }
+        var address = sockaddr_in6()
+        address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        address.sin6_family = sa_family_t(AF_INET6)
+        address.sin6_port = UInt16(port).bigEndian
+        address.sin6_addr = in6addr_loopback
+        let connected = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+            }
+        }
+        guard connected != 0 else { return false }
+        if errno == ECONNREFUSED { return true }
+        guard errno == EINPROGRESS else { return false }
+        var pending = pollfd(fd: socket, events: Int16(POLLOUT), revents: 0)
+        var error: Int32 = 0
+        var size = socklen_t(MemoryLayout<Int32>.size)
+        return poll(&pending, 1, 100) == 1 &&
+            getsockopt(socket, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == ECONNREFUSED
+    }
+
+    func inboxURL(key: String) throws -> URL {
         guard var link = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw ChromeError.cannotOpen }
-        link.port = port == 80 ? nil : port
         link.path = "/"
         link.queryItems = [URLQueryItem(name: "inbox", value: key)]
         link.percentEncodedQuery = link.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")

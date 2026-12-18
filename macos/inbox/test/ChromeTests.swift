@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 @main
@@ -12,7 +13,7 @@ struct ChromeTests {
         ] {
             let origin = try expectOrigin(page, port: port)
             precondition(origin.url.absoluteString == expectedOrigin)
-            let url = try origin.inboxURL(port: port, key: "message:42")
+            let url = try origin.inboxURL(key: "message:42")
             precondition(url.absoluteString == "\(expectedOrigin)/?inbox=message:42")
         }
         precondition(ChromeOrigin("http://ultimate.localhost/")?.url.absoluteString == "http://ultimate.localhost")
@@ -37,7 +38,7 @@ struct ChromeTests {
 
         let key = "tool:+a b&inbox=wrong#fragment%\"\\\n🚀"
         let origin = try expectOrigin("http://ultimate.localhost:4747/", port: port)
-        let url = try origin.inboxURL(port: port, key: key)
+        let url = try origin.inboxURL(key: key)
         let parsed = URLComponents(url: url, resolvingAgainstBaseURL: false)
         precondition(parsed?.queryItems == [URLQueryItem(name: "inbox", value: key)])
         precondition(parsed?.fragment == nil && parsed?.path == "/")
@@ -51,12 +52,13 @@ struct ChromeTests {
 
         try jumps()
         try pairing()
+        try refuseUnverifiedListener()
         print("Chrome origin, Inbox URL, exact and paired-window tests passed")
     }
 
     private static func jumps() throws {
         let project = Project(id: "items", name: "My App", root: "/items", port: 4747)
-        let source = tab("http://127.0.0.1:4748/?projectPort=6553#chat")
+        let source = tab("http://ultimate.localhost:4748/?projectPort=6553#chat")
         let pair = source.controller
         let unrelated = tab("http://127.0.0.1:4748/", window: "regular")
         let matching = tab("http://localhost:4747/?conversation=5", window: "exact", active: false)
@@ -75,7 +77,7 @@ struct ChromeTests {
 
         let reused = try ChromeTargets.jump(to: project, paired: pair, tabs: [source, unrelated])
         precondition(reused.tab.controller == source.controller && reused.usesPairing)
-        let url = try reused.origin.inboxURL(port: project.port, key: "message:42")
+        let url = try reused.link(to: project, key: "message:42")
         precondition(url.absoluteString == "http://127.0.0.1:4747/?inbox=message:42")
         try ChromeTargets.recheck(reused, to: project, paired: pair, tabs: [source, unrelated])
         expectFailure({ try ChromeTargets.recheck(reused, to: project, paired: pair, tabs: [source, matching]) }) {
@@ -142,6 +144,33 @@ struct ChromeTests {
                 guard case .tabChanged = $0 else { return false }
                 return true
             }
+        }
+    }
+
+    private static func refuseUnverifiedListener() throws {
+        let listener = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP)
+        precondition(listener >= 0)
+        defer { _ = close(listener) }
+        var address = sockaddr_in6()
+        let size = socklen_t(MemoryLayout<sockaddr_in6>.size)
+        address.sin6_len = UInt8(size)
+        address.sin6_family = sa_family_t(AF_INET6)
+        address.sin6_addr = in6addr_loopback
+        withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { socketAddress in
+                precondition(bind(listener, socketAddress, size) == 0)
+                precondition(listen(listener, 1) == 0)
+                var length = size
+                precondition(getsockname(listener, socketAddress, &length) == 0)
+            }
+        }
+        let port = UInt16(bigEndian: address.sin6_port)
+        try ChromeOrigin("http://127.0.0.1:\(port)")!.requireRegisteredListener()
+        for host in ["[::1]", "localhost", "ultimate.localhost"] {
+            do {
+                try ChromeOrigin("http://\(host):\(port)")!.requireRegisteredListener()
+                preconditionFailure("Accepted an origin that can reach the unrelated IPv6 listener")
+            } catch InboxLookupError.unusableOrigin {}
         }
     }
 

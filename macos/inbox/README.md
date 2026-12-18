@@ -39,7 +39,8 @@ run at login.
 - Clicking a message or its notification jumps to the item itself. Ultimate Inbox uses macOS Automation to find the
   single existing Chrome window or tab for the project — a regular tab, a Chrome `--app` window or an installed Chrome
   app window — brings that window forward and navigates only that tab. This works with the same port on
-  `ultimate.localhost`, `127.0.0.1`, `localhost` and `[::1]`, and keeps the matching tab's current origin.
+  `ultimate.localhost`, `127.0.0.1` and `localhost`, and keeps the matching tab's current origin. A loopback name
+  is refused if another service can answer on IPv6 for that port; the local supervisor listens on IPv4.
 - On the first jump or pairing, allow **Ultimate Inbox** to control **Google Chrome**. If you previously denied it, use
   System Settings → Privacy & Security → Automation. If more than one tab matches, close the extras and try again.
   If no tab matches and you haven’t paired a window, the error names the project’s URL to open manually. The companion
@@ -47,14 +48,14 @@ run at login.
 
 ### Pair one window for projects that aren’t open
 
-In a local Ultimate project in Google Chrome, run **Pair this window with native Inbox**. Keep that tab active in its
-window, then choose **Pair Ultimate window** in the macOS menu and confirm the project and port. If another tab is
-marked, clear its pairing link or close that tab first. To replace a pairing, repeat these steps in the new window.
-Canceling or a failed pairing leaves the previous pairing alone.
+In your local Ultimate Chrome app window (without an address bar), run **Pair this window with native Inbox** from
+⌘K. Leave the window on that project, choose **Pair Ultimate window** in the menu bar, then confirm the project and
+port. If another window is waiting to pair, let its request expire or close it first. To pair a different window,
+repeat these steps there. Canceling or a failed pairing leaves the previous pairing alone.
 
 Menu items and notifications still prefer a unique tab already open for that project. With no match, they can reuse
 only the paired tab, and only while it is active in its window on a registered, running local Ultimate project.
-Pairing ends when that tab, its window, Chrome or Ultimate Inbox closes. Nothing is saved between launches.
+That jump goes directly to the destination's verified IPv4 address. Pairing ends when that tab, its window, Chrome or Ultimate Inbox closes. Nothing is saved between launches.
 
 The companion reads project and supervisor metadata under `~/.ultimate/projects` and calls the Inbox over loopback;
 it doesn't read databases, browser history or credentials. It doesn't discover tailnet projects, servers started with
