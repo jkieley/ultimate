@@ -22,6 +22,9 @@ export function openProject(url: string | undefined) {
 /** A switch to another project's @ultimate: an empty `?conversation=` clears the saved selection and opens Agent. */
 export { target as projectHref } from './links.web.ts'
 
+/** Requests a project switch in the resident window, if this page is part of one. */
+export { switchResidentProject } from './navigation.web.ts'
+
 /**
  * Whether the rail and the phone's picker button stay shown with fewer than two running projects. Any provider
  * answering true keeps them; without one they show from two projects on.

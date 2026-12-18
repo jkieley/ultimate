@@ -58,6 +58,7 @@ import {
 } from './client.ts'
 import { events } from './events.ts'
 import { errorMessage } from './format.ts'
+import { residentProjectView } from './page.ts'
 import { restartAccepted, restartPhase, restartTimedOut } from './restart.ts'
 import type { RestartPhase } from './restart.ts'
 import type { ReadState, Reader } from './reads.ts'
@@ -805,8 +806,15 @@ export function useCopy() {
   const [copied, setCopied] = createSignal(false)
   const reset: { cancel?: Cancel } = {}
   onSettled(() => () => reset.cancel?.())
-  const copy = (text: string) =>
-    navigator.clipboard
+  const copy = async (text: string) => {
+    if (residentProjectView) {
+      store.notify({
+        level: 'warning',
+        message: 'Open this project in its own tab to use the Copy button.',
+      })
+      return
+    }
+    return navigator.clipboard
       .writeText(text)
       .then(() => {
         setCopied(true)
@@ -814,6 +822,7 @@ export function useCopy() {
         reset.cancel = deadline(1200, () => setCopied(false))
       })
       .catch((error: unknown) => store.notify({ level: 'error', message: errorMessage(error) }))
+  }
   return { copied, copy }
 }
 

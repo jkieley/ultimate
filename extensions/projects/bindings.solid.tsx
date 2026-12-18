@@ -50,5 +50,5 @@ export function ProjectBindings() {
       },
     })),
   )
-  return <ProjectDeck projects={projects()} />
+  return <ProjectDeck projects={projects()} refreshProjects={list.refetch} />
 }

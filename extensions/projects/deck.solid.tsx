@@ -2,6 +2,8 @@ import { Portal } from '@solidjs/web'
 import {
   createEffect,
   createMemo,
+  createRoot,
+  createSignal,
   For,
   Match,
   onCleanup,
@@ -17,7 +19,9 @@ import {
   ROOT,
   setPageActive,
   useAction,
+  useCommandsContribution,
   useConnection,
+  usePageActive,
   useReady,
   useStore,
   useTabVisible,
@@ -37,6 +41,20 @@ const params = new URLSearchParams(location.search)
 const parentOrigin = window.parent !== window ? params.get('projectView') : null
 const viewKey = 'projectPort'
 const pathKey = 'projectPath'
+const preferenceKey = 'ultimate.keep-projects-ready'
+const [enabled, setEnabled] = createRoot(() =>
+  createSignal(sessionStorage.getItem(preferenceKey) === '1'),
+)
+
+function rememberEnabled(keep: boolean) {
+  if (keep) sessionStorage.setItem(preferenceKey, '1')
+  else sessionStorage.removeItem(preferenceKey)
+}
+
+function setKeepProjects(keep: boolean) {
+  rememberEnabled(keep)
+  setEnabled(keep)
+}
 
 function post(to: Window | null, origin: string, message: ProjectFrameMessage) {
   to?.postMessage(message, origin)
@@ -47,6 +65,7 @@ function ResidentView(props: { projects: readonly RunningProject[] }) {
     props.projects.some((project) => residentOrigin(project, location) === parentOrigin),
   )
   const ready = useReady()
+  const active = usePageActive()
   const connection = useConnection()
   const viewed = useStore((state) => state.view !== undefined && state.ui.surface !== undefined)
   const conversation = useStore((state) => state.requested)
@@ -59,19 +78,40 @@ function ResidentView(props: { projects: readonly RunningProject[] }) {
       !pin.loading() &&
       connection().status === 'open',
   )
+  useCommandsContribution(() =>
+    parentKnown() && parentOrigin
+      ? [
+          {
+            id: 'projects.keep-ready',
+            title: 'Stop keeping projects ready in this window',
+            group: 'Projects',
+            run: () => post(parent, parentOrigin, { projectView: 'disable' }),
+          },
+        ]
+      : [],
+  )
   onSettled(() => {
     if (!parentOrigin) return undefined
+    let unpark: (() => void) | undefined = parkBody()
+    const restoreFocus = () => {
+      if (!active() && parentKnown()) post(parent, parentOrigin, { projectView: 'parked-focus' })
+    }
     const receive = (event: MessageEvent) => {
       if (event.source !== parent || event.origin !== parentOrigin || !parentKnown()) return
       const message = projectFrameMessage(event.data)
       if (message?.projectView === 'active') {
+        if (message.active) {
+          unpark?.()
+          unpark = undefined
+        } else unpark ??= parkBody()
         setPageActive(message.active)
         openProject(undefined)
       }
     }
     window.addEventListener('message', receive)
+    window.addEventListener('focus', restoreFocus)
     const uninstall = installResidentSwitch((url) => {
-      if (!props.projects.some((project) => project.url === url) || !parentKnown()) return false
+      if (!parentKnown()) return false
       openProject(url)
       post(parent, parentOrigin, { projectView: 'switch', url })
       return true
@@ -83,7 +123,9 @@ function ResidentView(props: { projects: readonly RunningProject[] }) {
     return () => {
       uninstall()
       watchTitle.disconnect()
+      unpark?.()
       window.removeEventListener('message', receive)
+      window.removeEventListener('focus', restoreFocus)
     }
   })
   createEffect(
@@ -126,22 +168,22 @@ function changeFrame(frame: Frame, origin: string, active: boolean) {
   post(frame.element.contentWindow, origin, { projectView: 'active', active })
 }
 
-function parkShell(deck: HTMLElement) {
+function parkBody(except?: HTMLElement) {
   const elements = new Set<HTMLElement>()
   const park = () => {
     for (const element of document.body.children) {
-      if (!(element instanceof HTMLElement) || element === deck || element.inert) continue
+      if (!(element instanceof HTMLElement) || element === except || element.inert) continue
       element.inert = true
       elements.add(element)
     }
   }
   park()
-  document.body.setAttribute('data-resume-suspended', '')
+  if (except) document.body.setAttribute('data-resume-suspended', '')
   const watch = new MutationObserver(park)
   watch.observe(document.body, { childList: true })
   return () => {
     watch.disconnect()
-    document.body.removeAttribute('data-resume-suspended')
+    if (except) document.body.removeAttribute('data-resume-suspended')
     for (const element of elements) element.inert = false
   }
 }
@@ -154,7 +196,9 @@ function frameUrl(origin: string) {
   return url.href
 }
 
-function HostDeck(props: { projects: readonly RunningProject[] }) {
+type DeckProps = { projects: readonly RunningProject[]; refreshProjects: () => Promise<unknown> }
+
+function HostDeck(props: DeckProps) {
   const own = location.origin
   const frames = new Map<string, Frame>()
   const deck = document.createElement('div')
@@ -166,6 +210,7 @@ function HostDeck(props: { projects: readonly RunningProject[] }) {
   )
   let active = own
   let desired = own
+  let selectionVersion = 0
   let rememberChoice = false
   let cancelWait: (() => void) | undefined
   let unpark: (() => void) | undefined
@@ -184,7 +229,7 @@ function HostDeck(props: { projects: readonly RunningProject[] }) {
       deck.focus({ preventScroll: true })
       return
     }
-    unpark ??= parkShell(deck)
+    unpark ??= parkBody(deck)
     setPageActive(false)
     changeFrame(next, origin, true)
     if (next.title) document.title = next.title
@@ -222,6 +267,7 @@ function HostDeck(props: { projects: readonly RunningProject[] }) {
   function choose(origin: string, remember: boolean) {
     stopWaiting()
     desired = origin
+    selectionVersion++
     rememberChoice = remember
     if (origin === own || frames.get(origin)?.ready) {
       selectReady(origin)
@@ -235,7 +281,12 @@ function HostDeck(props: { projects: readonly RunningProject[] }) {
       stopWaiting()
       desired = active
       const href = stillRunning && target(stillRunning.project, location)
-      if (href) location.assign(href)
+      const search = new URL(location.href).searchParams
+      const saved =
+        frames.get(origin)?.path ??
+        (search.get(viewKey) === new URL(origin).port ? search.get(pathKey) : null)
+      const path = saved && projectFramePath(saved)
+      if (href) location.assign(path ? new URL(path, origin).href : href)
       else notify({ level: 'warning', message: `${prettyName(peer.project.name)} is not running.` })
     })
   }
@@ -258,7 +309,9 @@ function HostDeck(props: { projects: readonly RunningProject[] }) {
 
   function followHistory() {
     const port = new URL(location.href).searchParams.get(viewKey)
-    choose(peers().find((peer) => new URL(peer.origin).port === port)?.origin ?? own, false)
+    const peer = peers().find((entry) => new URL(entry.origin).port === port)
+    if (port && !peer) history.replaceState(history.state, '', deckUrl(own))
+    choose(peer?.origin ?? own, false)
   }
 
   onSettled(() => {
@@ -289,7 +342,28 @@ function HostDeck(props: { projects: readonly RunningProject[] }) {
           if (active === event.origin) document.title = message.title
           return
         case 'switch':
-          if (active === event.origin) projectSwitch(message.url, true)
+          if (active !== event.origin) return
+          if (!projectSwitch(message.url, true)) {
+            const from = event.origin
+            const version = selectionVersion
+            void props
+              .refreshProjects()
+              .then(() => {
+                if (active === from && selectionVersion === version && frames.get(from) === frame)
+                  projectSwitch(message.url, true)
+              })
+              .catch((error: unknown) => notify({ level: 'error', message: String(error) }))
+          }
+          return
+        case 'disable':
+          if (active === event.origin) {
+            rememberEnabled(false)
+            location.assign(new URL(frame.path ?? '/?conversation=', active).href)
+          }
+          return
+        case 'parked-focus':
+          if (active !== event.origin && document.activeElement === frame.element)
+            (frames.get(active)?.element ?? deck).focus({ preventScroll: true })
           return
         case 'active':
           return
@@ -314,7 +388,10 @@ function HostDeck(props: { projects: readonly RunningProject[] }) {
     frames.set(origin, { element, ready: false })
     onCleanup(() => {
       frames.delete(origin)
-      if (desired === origin || active === origin) choose(own, true)
+      if (active === origin) {
+        history.replaceState(history.state, '', deckUrl(own))
+        choose(own, false)
+      } else if (desired === origin) choose(active, false)
     })
   }
 
@@ -323,7 +400,7 @@ function HostDeck(props: { projects: readonly RunningProject[] }) {
       <For each={peers()} keyed={(peer) => peer.origin}>
         {(peer) => (
           <iframe
-            allow={`microphone ${peer().origin}; clipboard-read ${peer().origin}; clipboard-write ${peer().origin}`}
+            allow="microphone 'none'; clipboard-read 'none'; clipboard-write 'none'"
             class="pointer-events-auto fixed inset-0 z-[2147483645] size-full border-0 bg-background opacity-0"
             data-resident-project={peer().origin}
             inert
@@ -338,7 +415,7 @@ function HostDeck(props: { projects: readonly RunningProject[] }) {
   )
 }
 
-function ResidentHost(props: { projects: readonly RunningProject[] }) {
+function ResidentHost(props: DeckProps) {
   const viewport = useViewport()
   const otherRail = useAnotherRail()
   const visible = useTabVisible()
@@ -349,29 +426,82 @@ function ResidentHost(props: { projects: readonly RunningProject[] }) {
   const deckReady = createMemo<boolean>(
     (started) => started || (visible() && ready().ready && rendered() && viewport() !== 'phone'),
   )
+  const eligible = createMemo(
+    () =>
+      !otherRail() &&
+      props.projects.some(
+        (project) => project.current && residentOrigin(project, location) === location.origin,
+      ),
+  )
+  function followNativeLink(projects: readonly RunningProject[]) {
+    const url = new URL(location.href)
+    const port = url.searchParams.get(viewKey)
+    if (!port || !projects.some((project) => project.current)) return
+    const origin = projects
+      .flatMap((project) => residentOrigin(project, location) ?? [])
+      .find((candidate) => new URL(candidate).port === port)
+    const saved = url.searchParams.get(pathKey)
+    if (origin && origin !== location.origin) {
+      location.replace(
+        new URL((saved && projectFramePath(saved)) || '/?conversation=', origin).href,
+      )
+      return
+    }
+    url.searchParams.delete(viewKey)
+    url.searchParams.delete(pathKey)
+    history.replaceState(history.state, '', url)
+    if (!origin) notify({ level: 'warning', message: 'That project is not running.' })
+  }
+  const residentEnabled = () => enabled() && (deckReady() || viewport() !== 'phone')
+  createEffect(
+    () => !residentEnabled() && props.projects,
+    (projects) => {
+      if (projects) followNativeLink(projects)
+    },
+  )
+  onSettled(() => {
+    const follow = () => {
+      if (!residentEnabled()) followNativeLink(props.projects)
+    }
+    window.addEventListener('popstate', follow)
+    return () => window.removeEventListener('popstate', follow)
+  })
+  useCommandsContribution(() =>
+    eligible() && viewport() !== 'phone'
+      ? [
+          {
+            id: 'projects.keep-ready',
+            title: enabled()
+              ? 'Stop keeping projects ready in this window'
+              : 'Keep projects ready in this window',
+            group: 'Projects',
+            run: () => setKeepProjects(!enabled()),
+          },
+        ]
+      : [],
+  )
   return (
-    <Show
-      when={
-        deckReady() &&
-        !otherRail() &&
-        props.projects.some(
-          (project) => project.current && residentOrigin(project, location) === location.origin,
-        )
-      }
-    >
-      <HostDeck projects={props.projects} />
+    <Show when={enabled() && deckReady() && eligible()}>
+      <HostDeck projects={props.projects} refreshProjects={props.refreshProjects} />
     </Show>
   )
 }
 
-export function ProjectDeck(props: { projects: readonly RunningProject[] }) {
+export function ProjectDeck(props: DeckProps) {
   return (
     <Switch>
       <Match when={parentOrigin}>
         <ResidentView projects={props.projects} />
       </Match>
-      <Match when={window.parent === window && !params.has('showme') && !params.has('shell')}>
-        <ResidentHost projects={props.projects} />
+      <Match
+        when={
+          window.parent === window &&
+          !params.has('showme') &&
+          !params.has('shell') &&
+          sessionStorage.getItem('ultimate.driven') !== '1'
+        }
+      >
+        <ResidentHost projects={props.projects} refreshProjects={props.refreshProjects} />
       </Match>
     </Switch>
   )

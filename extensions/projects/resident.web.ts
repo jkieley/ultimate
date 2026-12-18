@@ -24,6 +24,8 @@ export function residentOrigin(project: RunningProject, page: Page): string | un
 export type ProjectFrameMessage =
   | { projectView: 'ready' }
   | { projectView: 'loading' }
+  | { projectView: 'parked-focus' }
+  | { projectView: 'disable' }
   | { projectView: 'active'; active: boolean }
   | { projectView: 'switch'; url: string }
   | { projectView: 'title'; title: string }
@@ -37,8 +39,15 @@ export function projectFrameMessage(value: unknown): ProjectFrameMessage | undef
   const keys = Object.keys(value)
   if (!keys.includes('projectView')) return undefined
   const { projectView, active, url, title, path } = value as Record<string, unknown>
-  if ((projectView === 'ready' || projectView === 'loading') && keys.length === 1)
-    return { projectView }
+  if (keys.length === 1) {
+    switch (projectView) {
+      case 'ready':
+      case 'loading':
+      case 'parked-focus':
+      case 'disable':
+        return { projectView }
+    }
+  }
   if (keys.length !== 2) return undefined
   if (projectView === 'path' && keys.includes('path') && typeof path === 'string') {
     const safe = path.length <= 512 && projectFramePath(path)

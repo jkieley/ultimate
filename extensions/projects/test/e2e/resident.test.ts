@@ -68,12 +68,27 @@ it('switches between live projects in one document and keeps their drafts separa
   }
 
   const resident = 'iframe[data-resident-project]'
+  expect(await page.locator(resident).count()).toBe(0)
+  await page.getByRole('button', { name: 'Command palette' }).click()
+  const search = page.getByRole('combobox', { name: 'Search commands' })
+  await search.fill('Keep projects ready in this window')
+  await search.press('Enter')
   await page.locator(`${resident}[inert][data-resident-ready]`).waitFor({ state: 'attached' })
   expect(await page.locator(resident).count()).toBe(1)
   const peer = (await (await page.locator(resident).elementHandle()).contentFrame())!
   expect(new URL(peer.url()).origin).toBe(b.url)
   const peerDocument = await peer.evaluateHandle(() => document)
   const bApp = peer.locator('#app')
+  expect(
+    await peer.evaluate(() => {
+      const policy = (
+        document as Document & { featurePolicy: { allowsFeature(name: string): boolean } }
+      ).featurePolicy
+      return ['microphone', 'clipboard-read', 'clipboard-write'].map((name) =>
+        policy.allowsFeature(name),
+      )
+    }),
+  ).toEqual([false, false, false])
   const bReply = bApp.getByText(b.reply, { exact: true })
   await bReply.waitFor({ state: 'attached' })
 
@@ -104,6 +119,14 @@ it('switches between live projects in one document and keeps their drafts separa
   expect(await bEditor.inputValue()).toBe(draft)
   await bApp.locator(railLink(a.name)).click()
   await showA()
+  await peer.locator('#app[inert]').waitFor({ state: 'attached' })
+  const parkedFocus = await peer.evaluate(() => {
+    window.focus()
+    document.querySelector('textarea')?.focus()
+    return document.activeElement?.tagName
+  })
+  expect(parkedFocus).not.toBe('TEXTAREA')
+  await page.waitForFunction(() => document.activeElement?.tagName !== 'IFRAME')
 
   await bLink.focus()
   await page.keyboard.press(process.platform === 'darwin' ? 'Alt+2' : 'Control+Alt+2')
