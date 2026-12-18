@@ -998,7 +998,7 @@ export default host => {
     expect(
       (await post(reopened, '/api/conversations/1/configure', { model, family: 'default' })).status,
     ).toBe(200)
-    expect(await selection(reopened)).toEqual({ name: 'default' })
+    expect(await selection(reopened)).toEqual({ name: 'default', picked: true })
   })
   it('sends conversations and tasks once whole, then as ops that rebuild what a fresh stream gets', async () => {
     const { server } = await fixture()

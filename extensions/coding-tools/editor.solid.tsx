@@ -14,7 +14,9 @@ export function editorHref(template: string, path: string, line = 1, column = 1)
 }
 
 function useEditorUrl() {
+  const revision = useStore((state) => state.system?.configuration?.settings)
   return useAction(EditorUrlAction, null, {
+    on: revision,
     conversation: ROOT,
     onError: keepLast,
   })

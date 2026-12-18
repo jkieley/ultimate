@@ -67,8 +67,7 @@ export function Agents() {
   const system = useSystem()
   const { data, refetch } = useAction(DefinitionsAction, null, {
     conversation: ROOT,
-    on: () => [editing(), system()?.code.sha, system()?.project.settings],
-    focus: true,
+    on: () => [editing(), system()?.configuration?.agents, system()?.configuration?.settings],
   })
   const show = useOpenDefinition()
   const [wrote, setWrote] = createSignal<string>()

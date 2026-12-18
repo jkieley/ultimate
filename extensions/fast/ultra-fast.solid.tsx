@@ -2,13 +2,21 @@ import { Rocket } from '@lucide/solid'
 import { createSignal } from 'solid-js'
 import { Toggle } from '@/components/ui/toggle.solid.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.solid.tsx'
-import { api, errorMessage, notify, ROOT, useAction } from '@/sdk/solid'
+import { api, errorMessage, notify, ROOT, useAction, useSystem } from '@/sdk/solid'
 import { SetUltraFastAction, StatusAction } from './refs.ts'
 
 export const ultraFastCaveat = 'Requires OpenAI access for the model. Usage and pricing may differ.'
 
+export function useFastStatus() {
+  const system = useSystem()
+  return useAction(StatusAction, null, {
+    conversation: ROOT,
+    on: () => system()?.configuration?.settings,
+  })
+}
+
 export function useUltraFast() {
-  const status = useAction(StatusAction, null, { conversation: ROOT, focus: true })
+  const status = useFastStatus()
   const [pending, setPending] = createSignal(false)
   const on = () => status.data()?.ultraFast ?? false
   const disabled = () => pending() || status.loading() || !status.data()

@@ -2,7 +2,12 @@ import { defineDoc } from '@earendil-works/pi-durable'
 import type { ModelThinkingLevel } from '@earendil-works/pi-ai'
 import { checkpointEvery } from './checkpoint.ts'
 
-export type ModelFamily = { name: string | null; pinned?: true; thinking?: ModelThinkingLevel }
+export type ModelFamily = {
+  name: string | null
+  pinned?: true
+  picked?: true
+  thinking?: ModelThinkingLevel
+}
 
 export const Family = defineDoc<ModelFamily>({
   kind: 'models.family',

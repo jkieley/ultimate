@@ -167,7 +167,7 @@ it('creates a definition through the agent controls, including the chosen model'
     {
       args: {
         name: 'reviewer',
-        scope: 'project',
+        scope: 'user',
         create: true,
         frontmatter: { description: 'Review work', model: 'faux/orion', resident: false },
         instructions: '# review',

@@ -1023,8 +1023,13 @@ export async function createApi(
                 const selection = await tx.doc(Family, conversation.id)
                 if (configure.model) {
                   selection.name = family ?? null
-                  if (family === undefined) selection.pinned = true
-                  else delete selection.pinned
+                  if (family === undefined) {
+                    selection.pinned = true
+                    delete selection.picked
+                  } else {
+                    delete selection.pinned
+                    selection.picked = true
+                  }
                   delete selection.thinking
                 } else if (selection.name && configure.thinkingLevel !== undefined) {
                   selection.thinking = configure.thinkingLevel

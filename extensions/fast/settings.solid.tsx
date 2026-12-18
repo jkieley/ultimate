@@ -1,11 +1,11 @@
 import { createSignal, Show } from 'solid-js'
 import { Switch } from '@/components/ui/switch.solid.tsx'
-import { api, errorMessage, ROOT, useAction } from '@/sdk/solid'
-import { SetGlobalAction, StatusAction } from './refs.ts'
-import { ultraFastCaveat, useUltraFast } from './ultra-fast.solid.tsx'
+import { api, errorMessage } from '@/sdk/solid'
+import { SetGlobalAction } from './refs.ts'
+import { ultraFastCaveat, useFastStatus, useUltraFast } from './ultra-fast.solid.tsx'
 
 export function FastSummary() {
-  const status = useAction(StatusAction, null, { conversation: ROOT, focus: true })
+  const status = useFastStatus()
   return (
     <>
       {status.data()?.ultraFast
@@ -20,7 +20,7 @@ export function FastSummary() {
 }
 
 export function FastSettings() {
-  const status = useAction(StatusAction, null, { conversation: ROOT, focus: true })
+  const status = useFastStatus()
   const ultraFast = useUltraFast()
   const [pending, setPending] = createSignal(false)
   const [error, setError] = createSignal<string>()

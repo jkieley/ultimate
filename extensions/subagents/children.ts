@@ -56,15 +56,17 @@ export async function reconfigure(
     modelRuntime,
     { thinking: family.thinking },
   )
-  if (family.pinned || (!family.name && own.model && !definition.model)) {
-    await configure(tx, id, profile)
-  } else {
+  const followsDefinition = !family.pinned && !family.picked
+  const assigned = definitionFamily(definition, { model })
+  if (followsDefinition && (!own.model || definition.model)) {
     await configure(tx, id, { ...profile, model, thinkingLevel })
-    family.name = definitionFamily(definition, { model })
-    if (family.name) {
-      const thinking = family.thinking ?? definition.thinking
-      if (thinking !== undefined) family.thinking = thinking
-    }
+    family.name = assigned
+  } else {
+    await configure(tx, id, profile)
+    if (followsDefinition && family.name && assigned) family.name = assigned
+  }
+  if (followsDefinition && family.name && family.thinking === undefined) {
+    if (definition.thinking !== undefined) family.thinking = definition.thinking
   }
   ;(await tx.doc(Profile, id)).definition = definition.name
 }
@@ -110,6 +112,7 @@ export async function createChild(
   family.name = options.model ? null : definitionFamily(definition, change)
   if (options.model) family.pinned = true
   else delete family.pinned
+  delete family.picked
   const thinking = options.thinking ?? definition?.thinking
   if (family.name && thinking !== undefined) family.thinking = thinking
   else delete family.thinking
