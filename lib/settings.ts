@@ -1,6 +1,9 @@
-import { join } from 'node:path'
+import { mkdir, stat } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import type { JsonObject } from '@earendil-works/pi-durable'
-import { readJson, updateJson } from './json-file.ts'
+import { ignoring, isMissing } from './errors.shared.ts'
+import { readJson, writeJson, writeTarget } from './json-file.ts'
+import { acquireLock } from './lock.ts'
 
 export const userSettingsPath = (userHome: string) => join(userHome, '.ultimate/settings.json')
 
@@ -11,8 +14,29 @@ export async function readSettings(path: string): Promise<JsonObject> {
   return value as JsonObject
 }
 
-export const updateSettings = (path: string, modify: (value: JsonObject) => void) =>
-  updateJson(path, readSettings, modify)
+export async function updateSettings(
+  path: string,
+  modify: (value: JsonObject) => void | Promise<void>,
+) {
+  const target = await writeTarget(resolve(path))
+  await mkdir(dirname(target), { recursive: true })
+  const lock = await acquireLock(`${target}.lock`, { pid: process.pid }, 5000).catch((error) => {
+    throw new Error(`Could not lock ${path} for saving; retry after the other write finishes`, {
+      cause: error,
+    })
+  })
+  try {
+    const value = await readSettings(target)
+    const before = JSON.stringify(value)
+    await modify(value)
+    if (JSON.stringify(value) !== before) {
+      const current = await stat(target).catch(ignoring(isMissing))
+      await writeJson(target, value, { mode: current ? current.mode & 0o777 : 0o600 })
+    }
+  } finally {
+    await lock.close()
+  }
+}
 
 export function extensionLists(value: JsonObject) {
   const extensions = value.extensions ?? {}

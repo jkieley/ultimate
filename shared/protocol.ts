@@ -138,6 +138,7 @@ export interface RestartRequest {
 }
 export interface SystemInfo {
   draining?: DrainingInfo
+  configuration?: { settings: number; agents: number; models: number }
   build: BuildInfo
   machine: {
     hostname: string
