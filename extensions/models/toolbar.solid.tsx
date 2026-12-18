@@ -24,7 +24,9 @@ import type { ModelInfo, ModelPick, ThinkingLevel } from './state.web.ts'
 
 const toolbarButton =
   'flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-md px-2 font-mono text-[0.7188rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-open:bg-accent data-open:text-foreground'
-const Down = () => <ChevronDown class="size-3 shrink-0 opacity-60 @max-md:hidden" />
+const Down = (props: { class?: string }) => (
+  <ChevronDown class={cn('size-3 shrink-0 opacity-60 @max-md:hidden', props.class)} />
+)
 
 export function PickControl(props: { pick: ModelPick }) {
   return (
@@ -166,7 +168,12 @@ function Trigger(props: { current: Current; family: FamilyView | undefined }) {
     <PopoverTrigger
       aria-label={props.current.label}
       aria-description={byId ? description() : undefined}
-      class={cn(toolbarButton, 'min-w-0 shrink', byId && 'max-w-80')}
+      class={cn(
+        toolbarButton,
+        'min-w-0 shrink',
+        byId &&
+          'max-w-80 text-left @max-lg:grid @max-lg:h-9 @max-lg:grid-cols-[auto_minmax(0,1fr)] @max-lg:content-center @max-lg:gap-y-0 @max-lg:px-1.5',
+      )}
       title={description()}
     >
       <Show when={props.family} fallback={<Cpu class="size-3.5 shrink-0" />}>
@@ -176,26 +183,33 @@ function Trigger(props: { current: Current; family: FamilyView | undefined }) {
         {byId ? modelId() : (family() ?? modelId())}
       </span>
       <Show when={thinking()}>
-        <span class="shrink-0 opacity-50">·</span>
-        <span class="shrink-0">{thinking()}</span>
+        <span class={cn('shrink-0 opacity-50', byId && '@max-lg:hidden')}>·</span>
+        <span
+          class={cn(
+            'flex shrink-0 items-center gap-1.5',
+            byId && '@max-lg:col-span-2 @max-lg:gap-1 @max-lg:text-[0.6875rem]',
+          )}
+        >
+          <span>{thinking()}</span>
+          <Show when={speed()}>
+            {(tier) => (
+              <>
+                <span class="opacity-50">·</span>
+                <span
+                  class={cn(
+                    'whitespace-nowrap',
+                    (tier() === 'fast' || tier() === 'ultra-fast') && 'text-brand',
+                    tier() === 'unknown' && 'opacity-60',
+                  )}
+                >
+                  {speeds[tier()]}
+                </span>
+              </>
+            )}
+          </Show>
+        </span>
       </Show>
-      <Show when={speed()}>
-        {(tier) => (
-          <>
-            <span class="shrink-0 opacity-50">·</span>
-            <span
-              class={cn(
-                'shrink-0',
-                (tier() === 'fast' || tier() === 'ultra-fast') && 'text-brand',
-                tier() === 'unknown' && 'opacity-60',
-              )}
-            >
-              {speeds[tier()]}
-            </span>
-          </>
-        )}
-      </Show>
-      <Down />
+      <Down class={byId ? '@max-lg:hidden' : undefined} />
     </PopoverTrigger>
   )
 }
