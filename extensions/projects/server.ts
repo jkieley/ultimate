@@ -8,6 +8,7 @@ import type { GithubRepo } from '../../lib/project-identity.ts'
 import { postAction, remoteMachines } from '../../lib/remote.ts'
 import { within } from '../../lib/timers.shared.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
+import { checkoutName } from './name.shared.ts'
 import { ListAction, PinAction } from './refs.ts'
 import type { RunningProject } from './refs.ts'
 
@@ -89,11 +90,6 @@ function cachedRepo(root: string | undefined) {
     )
   }
   return repoCache.get(root) ?? undefined
-}
-
-function checkoutName(name: string, root: string | undefined) {
-  const worktree = /\/\.ultimate\/projects\/(.+)-[\da-f]{8}\/worktrees\/(\d+)$/.exec(root ?? '')
-  return worktree ? `${worktree[1]} #${worktree[2]}` : name
 }
 
 async function tailnetPorts(host: ExtensionHost) {

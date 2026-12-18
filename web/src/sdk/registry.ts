@@ -172,12 +172,13 @@ const shapes: Record<keyof WebExtension, [Check, string]> = {
         title: isString,
         keys: optional(isString),
         group: optional(isString),
-        whileTyping: optional((value) => typeof value === 'boolean'),
+        whileTyping: optional(isBoolean),
+        outsideInputs: optional(isBoolean),
         when: optional(isFunction),
         run: isFunction,
       }),
     ),
-    'an array of { id, title, keys?, group?, whileTyping?, when?, run }',
+    'an array of { id, title, keys?, group?, whileTyping?, outsideInputs?, when?, run }',
   ],
   provides: [
     arrayOf(fields({ point: isString, use: isFunction })),
@@ -224,6 +225,7 @@ export function createRegistry() {
   }
   const tokens = new Map<string, object>()
   const listeners = new Set<() => void>()
+  const commands = new Map<object, readonly CommandItem[]>()
   const emit = () => {
     for (const listener of listeners) listener()
   }
@@ -254,6 +256,24 @@ export function createRegistry() {
   return {
     getSnapshot: () => records,
     getReady: () => readiness,
+    getContributedCommands: () =>
+      Map.groupBy([...commands.values()].flat(), (command) => command.extension),
+
+    contributeCommands(extension: string) {
+      const token = {}
+      return {
+        replace: (items: readonly CommandContribution[]) => {
+          commands.set(
+            token,
+            items.map((command) => ({ ...command, extension })),
+          )
+          emit()
+        },
+        release: () => {
+          if (commands.delete(token)) emit()
+        },
+      }
+    },
 
     receiveSystem() {
       systemReceived = true
@@ -425,11 +445,14 @@ export function commandItems(
   records: readonly ExtensionRecord[],
   base: readonly CommandItem[] = [],
   shortcuts: ShortcutMap = {},
+  contributed?: ReadonlyMap<string, readonly CommandItem[]>,
 ): CommandItem[] {
   const byId = new Map(base.map((command) => [command.id, command]))
-  for (const { name, extension } of records)
+  for (const { name, extension } of records) {
     for (const command of extension?.commands ?? [])
       byId.set(command.id, { ...command, extension: name })
+    for (const command of contributed?.get(name) ?? []) byId.set(command.id, command)
+  }
   return [...byId.values()].map((command) => ({
     ...command,
     keys: Object.hasOwn(shortcuts, command.id)

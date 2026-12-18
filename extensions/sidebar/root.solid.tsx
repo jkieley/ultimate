@@ -30,7 +30,14 @@ import type { Landing } from './landings.web.ts'
 import { earlierKey, foldLines } from './fold.web.ts'
 import type { FoldLine } from './fold.web.ts'
 import { PreviewUp, UnderRow } from './points.web.ts'
-import { ChildRow, RenameField, RowMenu, useRename, workingLabels } from './rows.solid.tsx'
+import {
+  ChildRow,
+  RenameField,
+  RowMenu,
+  selectedRow,
+  useRename,
+  workingLabels,
+} from './rows.solid.tsx'
 import { Section } from './section.solid.tsx'
 import { shell, useData, useSidebarState } from './state.solid.tsx'
 import type { SidebarConversation } from './state.solid.tsx'
@@ -186,8 +193,8 @@ function PhasedFlightRow(props: {
         </Show>
         <SummaryHistory
           class={cn(
-            'flex w-full min-w-0 flex-col items-start gap-0.5 rounded-md py-1.5 pr-2 pl-2.5 text-left outline-none hover:bg-sidebar-accent/60 focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
-            shown() && 'bg-sidebar-accent',
+            'relative flex w-full min-w-0 flex-col items-start gap-0.5 rounded-md py-1.5 pr-2 pl-2.5 text-left outline-none hover:bg-sidebar-accent/60 focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
+            shown() && selectedRow,
           )}
           id={props.id}
           inFlight

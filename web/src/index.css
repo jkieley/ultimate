@@ -51,6 +51,16 @@
   --sidebar-primary-foreground: var(--primary-foreground);
   --sidebar-ring: var(--ring);
   --radius: 0.5rem;
+  /* The project this page shows: brand until the projects extension sets --project-h/c/l from its rail swatch. */
+  --project: var(--brand);
+}
+
+:root[data-project-accent] {
+  --project: oklch(calc(0.74 + var(--project-l)) var(--project-c) var(--project-h));
+}
+
+:root.dark[data-project-accent] {
+  --project: oklch(calc(0.6 + var(--project-l)) var(--project-c) var(--project-h));
 }
 
 .dark {
@@ -122,6 +132,7 @@
   --color-ring: var(--ring);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
+  --color-project: var(--project);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-note: var(--note);

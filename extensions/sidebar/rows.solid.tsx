@@ -54,6 +54,9 @@ const settled = {
 const settledState = (state: ConversationState) =>
   settled[state as keyof typeof settled] as (typeof settled)[keyof typeof settled] | undefined
 
+export const selectedRow =
+  'bg-sidebar-accent before:pointer-events-none before:absolute before:top-1/2 before:left-0 before:h-4 before:w-0.5 before:-translate-y-1/2 before:rounded-full before:bg-project'
+
 export const workingLabels: Record<Underway, string> = {
   self: 'Working',
   below: 'Subagents working',
@@ -229,7 +232,7 @@ export function Row(props: {
       class={cn(
         'group relative mx-2 flex items-center rounded-md transition-colors',
         hasActivity() ? 'h-[3.875rem]' : hasMetadata() ? 'h-12' : 'h-8',
-        shown() ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/50',
+        shown() ? selectedRow : 'hover:bg-sidebar-accent/50',
       )}
       data-conversation={id()}
       data-selected={shown() ? 'true' : undefined}
@@ -434,7 +437,7 @@ export function ChildRow(props: {
         compact()
           ? 'mx-2 h-7 items-center gap-1.5 pr-2 font-mono text-[0.6563rem]'
           : 'mx-1 flex-col gap-1 px-2 py-1.5',
-        shown() && 'bg-sidebar-accent',
+        shown() && selectedRow,
       )}
       data-child-conversation={props.id}
       data-selected={shown() ? 'true' : undefined}

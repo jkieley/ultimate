@@ -229,10 +229,8 @@ const coreCommands: CommandItem[] = core.map((command) => ({
 
 export const shortcutMap = cell<ShortcutMap>({})
 
-export function allCommands(
-  records = registry.getSnapshot(),
-  shortcuts = shortcutMap.get(),
-): CommandItem[] {
+export function allCommands(): CommandItem[] {
+  const records = registry.getSnapshot()
   return commandItems(
     records,
     [
@@ -246,6 +244,7 @@ export function allCommands(
         run: () => actions.showSurface(surface.id),
       })),
     ],
-    shortcuts,
+    shortcutMap.get(),
+    registry.getContributedCommands(),
   )
 }

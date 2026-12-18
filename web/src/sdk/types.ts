@@ -243,6 +243,8 @@ export interface CommandContribution {
    * though not while a dialog is open.
    */
   whileTyping?: boolean
+  /** Leave shortcuts, including modified chords, to editable fields and focused popup content. */
+  outsideInputs?: boolean
   /** Hide the command when this returns false. */
   when?(context: UltimateContext): boolean
   /** Return a promise to have its failure reported. */

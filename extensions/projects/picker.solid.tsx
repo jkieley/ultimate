@@ -25,7 +25,6 @@ import {
   useAction,
   useAllProvided,
   useDialog,
-  usePageVisible,
   useViewport,
 } from '@/sdk/solid'
 import { ProjectSwatch } from '../sidebar/ui.solid.tsx'
@@ -39,7 +38,12 @@ import { PickerItems } from './ui.solid.tsx'
 import type { PickerItem } from './ui.solid.tsx'
 
 export const pickerDialog = 'projects.picker'
-const PHONE_POLL_MS = 30_000
+
+export function navigateProject(url: string, href: string) {
+  open(url)
+  projectWarming.navigate(href)
+  location.assign(href)
+}
 
 export function Picker() {
   const [shown, setShown] = useDialog(pickerDialog)
@@ -141,11 +145,7 @@ function Projects(props: { close: () => void }) {
       (event instanceof MouseEvent || event instanceof KeyboardEvent) &&
       (event.metaKey || event.ctrlKey)
     if (modified) window.open(link, '_blank', 'noopener')
-    else {
-      open(value)
-      projectWarming.navigate(link)
-      location.assign(link)
-    }
+    else navigateProject(value, link)
     return props.close()
   }
   const empty = () => {
@@ -379,12 +379,7 @@ export function PhoneButton() {
 
 function PhoneProjects() {
   const [, setShown] = useDialog(pickerDialog)
-  const visible = usePageVisible()
-  const list = useAction(ListAction, null, {
-    conversation: ROOT,
-    onError: keepLast,
-    every: () => (visible() ? PHONE_POLL_MS : undefined),
-  })
+  const list = useAction(ListAction, null, { conversation: ROOT, onError: keepLast })
   const keepOpen = useKeepOpen()
   const projects = () => list.data() ?? []
   const waiting = () => projects().some((project) => (project.waiting ?? 0) > 0)
