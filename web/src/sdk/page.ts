@@ -23,7 +23,12 @@ const page = createRoot(() => {
       return () => document.removeEventListener('visibilitychange', changed)
     },
   )
-  return { active, setActive, visible: createMemo(() => active() && documentVisible()) }
+  return {
+    active,
+    setActive,
+    documentVisible,
+    visible: createMemo(() => active() && documentVisible()),
+  }
 })
 
 export function setPageActive(active: boolean) {
@@ -32,6 +37,7 @@ export function setPageActive(active: boolean) {
 
 export const usePageActive = () => page.active
 export const usePageVisible = () => page.visible
+export const useTabVisible = () => page.documentVisible
 
 export function useConversationWidth(overlay: () => HTMLElement) {
   const [width, setWidth] = createSignal(0)

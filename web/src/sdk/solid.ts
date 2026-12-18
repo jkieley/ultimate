@@ -176,6 +176,7 @@ export {
   useExternal,
   usePageActive,
   usePageVisible,
+  useTabVisible,
 } from './page.ts'
 export type {
   CompactCallTest,

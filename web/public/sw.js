@@ -86,10 +86,17 @@ async function answerAndCloseOrReplaceNotification(notification, data, args) {
 
 async function focusExistingOrOpenWindow(path) {
   const url = new URL(path, self.location.origin).href
-  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  const windows = (
+    await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  ).filter((client) => client.frameType !== 'nested')
   const shown = windows.find((client) => client.focused) ?? windows[0]
   if (!shown) {
     await self.clients.openWindow(url)
+    return
+  }
+  if (new URL(shown.url).searchParams.has('projectPort')) {
+    const opened = await shown.navigate(url)
+    await opened?.focus()
     return
   }
   await shown.focus()

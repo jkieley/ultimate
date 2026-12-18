@@ -100,13 +100,18 @@ function captureForNextPage() {
       sessionStorage.setItem(key, JSON.stringify({ ...JSON.parse(stored), at: Date.now() }))
     return
   }
-  if (!appHasRendered) {
+  if (!appHasRendered || document.body.hasAttribute('data-resume-suspended')) {
     sessionStorage.removeItem(key)
     return
   }
   const view = document.createElement('div')
   for (const element of document.body.children) {
-    if (element.tagName === 'SCRIPT' || element === previousPageCover) continue
+    if (
+      element.tagName === 'SCRIPT' ||
+      element === previousPageCover ||
+      element.hasAttribute('data-resume-ignore')
+    )
+      continue
     if (element.id === 'app')
       for (const child of element.childNodes) view.append(copyViewportWithPlaceholders(child))
     else view.append(copyViewportWithPlaceholders(element))

@@ -17,6 +17,7 @@ import {
 } from '../sdk/hooks.ts'
 import { RenderedPoint, Slot, useAllProvided } from '../sdk/contribution.solid.tsx'
 import { Provided } from '../sdk/parts.solid.tsx'
+import { usePageActive } from '../sdk/page.ts'
 import { isOpenIn, openIn, placeMarks, runOf } from './compact.ts'
 import type { CompactPart, WorkRun } from './compact.ts'
 import { ContributionError } from './contribution-error.solid.tsx'
@@ -46,6 +47,7 @@ export function Transcript(props: { dock?: boolean }) {
 }
 
 function SkeletonUntilLoaded(props: { dock?: boolean; loading: boolean }) {
+  const active = usePageActive()
   const requested = useStore((state) => state.requested)
   const conversations = useStore((state) => state.conversations)
   const hasPriorMessages = createMemo(() => {
@@ -54,7 +56,7 @@ function SkeletonUntilLoaded(props: { dock?: boolean; loading: boolean }) {
   })
   const [shown, setShown] = createSignal(false)
   createEffect(
-    () => props.loading && hasPriorMessages(),
+    () => active() && props.loading && hasPriorMessages(),
     (placeholder) => {
       if (placeholder) setShown(true)
     },

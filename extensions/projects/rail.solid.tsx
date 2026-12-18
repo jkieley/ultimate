@@ -30,6 +30,7 @@ import {
 import { debounce } from '../../lib/timers.shared.ts'
 import { ProjectSwatch, RepoLabel, stemOf } from '../sidebar/ui.solid.tsx'
 import { shownPort, target } from './links.web.ts'
+import { hasResidentSwitch, switchResidentProject } from './navigation.web.ts'
 import { projectWarming, warmingTarget } from './warming.web.ts'
 import { calmLine, problemLine } from './stats.web.ts'
 import { ListAction, PinAction } from './refs.ts'
@@ -407,12 +408,17 @@ function Row(props: {
       data-project={props.project.name}
       disabled={!href()}
       onPointerEnter={(event) => {
-        if (event.pointerType !== 'touch') projectWarming.intent(intent, warmHref())
+        if (event.pointerType !== 'touch' && !hasResidentSwitch())
+          projectWarming.intent(intent, warmHref())
       }}
       onPointerLeave={() => projectWarming.leave(intent)}
       onClick={(event) => {
         const link = href()
         if (link && opensHere(event)) {
+          if (switchResidentProject(props.project.url)) {
+            event.preventDefault()
+            return
+          }
           projectWarming.navigate(link)
           open(props.project.url)
         }

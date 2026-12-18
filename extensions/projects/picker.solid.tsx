@@ -29,6 +29,7 @@ import {
 } from '@/sdk/solid'
 import { ProjectSwatch } from '../sidebar/ui.solid.tsx'
 import { shownPort, target } from './links.web.ts'
+import { hasResidentSwitch, switchResidentProject } from './navigation.web.ts'
 import { projectWarming, warmingTarget } from './warming.web.ts'
 import { open, useAnotherRail, useKeepOpen } from './rail.solid.tsx'
 import { ListAction } from './refs.ts'
@@ -40,6 +41,7 @@ import type { PickerItem } from './ui.solid.tsx'
 export const pickerDialog = 'projects.picker'
 
 export function navigateProject(url: string, href: string) {
+  if (switchResidentProject(url)) return
   open(url)
   projectWarming.navigate(href)
   location.assign(href)
@@ -123,12 +125,12 @@ function Projects(props: { close: () => void }) {
       ),
     }),
     ({ keyboard, url }) => {
-      if (keyboard) projectWarming.intent(intent, url, true)
+      if (keyboard && !hasResidentSwitch()) projectWarming.intent(intent, url, true)
     },
   )
   const hover = (project: RunningProject) => {
     setKeyboardIntent(false)
-    projectWarming.intent(intent, warmingTarget(project, location))
+    if (!hasResidentSwitch()) projectWarming.intent(intent, warmingTarget(project, location))
   }
   const go = (value: string, event: Event | undefined) => {
     const extra = provided()
@@ -173,7 +175,7 @@ function Projects(props: { close: () => void }) {
         if (details.reason === 'item-hover') {
           setKeyboardIntent(false)
           const project = projects().find((item) => item.url === value)
-          projectWarming.intent(intent, warmingTarget(project, location))
+          if (!hasResidentSwitch()) projectWarming.intent(intent, warmingTarget(project, location))
         } else if (details.reason === 'list-navigation') {
           setKeyboardIntent(true)
         } else if (
