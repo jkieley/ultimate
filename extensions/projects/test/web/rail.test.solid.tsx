@@ -106,7 +106,10 @@ function setVisibility(state: DocumentVisibilityState) {
   flush()
 }
 
+import { allCommands } from '../../../../web/src/sdk/actions.ts'
 import { registry, store } from '../../../../web/src/sdk/client.ts'
+import { ExtensionName } from '../../../../web/src/sdk/hooks.ts'
+import { ProjectBindings } from '../../bindings.solid.tsx'
 import { OpeningBar, Rail } from '../../rail.solid.tsx'
 import { PhoneButton, Picker } from '../../picker.solid.tsx'
 
@@ -165,6 +168,9 @@ async function advance(ms: number) {
 async function mount() {
   const container = renderSolid(() => (
     <>
+      <ExtensionName value="projects">
+        <ProjectBindings />
+      </ExtensionName>
       <Rail />
       <OpeningBar />
     </>
@@ -382,9 +388,9 @@ it('gives way to another extension’s rail and to a phone', async () => {
   resize(false)
   flush()
   expect(container.querySelector('nav')).toBeNull()
-  const suppressed = calls('list') + calls('pin')
+  const [phoneReads, phonePins] = [calls('list'), calls('pin')]
   await advance(60_000)
-  expect(calls('list') + calls('pin')).toBe(suppressed)
+  expect([calls('list'), calls('pin')]).toEqual([phoneReads + 2, phonePins])
   resize(true)
   flush()
   expect(container.querySelector('nav')).not.toBeNull()
@@ -397,9 +403,30 @@ it('gives way to another extension’s rail and to a phone', async () => {
   })
   flush()
   expect(container.querySelector('nav')).toBeNull()
-  const beside = calls('list') + calls('pin')
-  await advance(60_000)
-  expect(calls('list') + calls('pin')).toBe(beside)
+  const [besideReads, besidePins] = [calls('list'), calls('pin')]
+  await advance(4_000)
+  expect([calls('list'), calls('pin')]).toEqual([besideReads + 1, besidePins])
+  await registry.setLoaders({})
+})
+
+it('replaces jump commands when the ordered list changes without leaving empty shortcut rows', async () => {
+  await registry.setLoaders({ '/extensions/projects/web.solid.tsx': async () => ({ default: {} }) })
+  await mount()
+  const commands = () =>
+    allCommands()
+      .filter((command) => command.id.startsWith('projects.jump.'))
+      .map(({ id, title }) => [id, title])
+  expect(commands()).toEqual([
+    ['projects.jump.1', 'Go to Ultimate (this project)'],
+    ['projects.jump.2', 'Go to Ultimate Eval'],
+    ['projects.jump.3', 'Go to My App'],
+  ])
+  harness.projects = [harness.projects[2], harness.projects[0]]
+  await advance(4_000)
+  expect(commands()).toEqual([
+    ['projects.jump.1', 'Go to My App'],
+    ['projects.jump.2', 'Go to Ultimate (this project)'],
+  ])
   await registry.setLoaders({})
 })
 

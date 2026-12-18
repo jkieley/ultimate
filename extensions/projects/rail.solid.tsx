@@ -38,7 +38,6 @@ import { opening, openProject as open, RailEnd, RailKeepOpen, RowActions } from 
 
 export { open }
 
-const VISIBLE_PROJECTS_POLL_MS = 4_000
 const SHARED_PIN_POLL_MS = 30_000
 const HOVER_DELAY_MS = 150
 const STATS_DELAY_MS = 400
@@ -96,13 +95,7 @@ export function Rail() {
 function ProjectsRail() {
   const visible = usePageVisible()
   const showCount = createMemo<number>((previous) => (previous ?? 0) + Number(visible()))
-  const whileVisible = (ms: number) => () => (visible() ? ms : undefined)
-  const list = useAction(ListAction, null, {
-    conversation: ROOT,
-    on: showCount,
-    onError: keepLast,
-    every: whileVisible(VISIBLE_PROJECTS_POLL_MS),
-  })
+  const list = useAction(ListAction, null, { conversation: ROOT, onError: keepLast })
   const shared = useAction(
     PinAction,
     {},
@@ -110,7 +103,7 @@ function ProjectsRail() {
       conversation: ROOT,
       on: showCount,
       onError: keepLast,
-      every: whileVisible(SHARED_PIN_POLL_MS),
+      every: () => (visible() ? SHARED_PIN_POLL_MS : undefined),
     },
   )
   const answer = createMemo(() => shared.data())
