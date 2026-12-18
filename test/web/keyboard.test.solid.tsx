@@ -1,9 +1,12 @@
 import { settle } from '@ui-sdk/core/testing'
+import { Dialog, DialogContent, DialogTitle } from '@ui-sdk/solid/dialog'
+import { createSignal, flush } from 'solid-js'
 import { afterEach, expect, it } from 'vitest'
 import type { UltimateContext } from '../../web/src/sdk/types.ts'
 import { installShortcuts } from '../../web/src/app/keyboard.ts'
 import { registry } from '../../web/src/sdk/client.ts'
 import { setShortcuts } from '../../web/src/sdk/hooks.ts'
+import { registerShortcut } from '../../web/src/sdk/shortcuts.ts'
 import { renderSolid } from './solid-dom-setup.ts'
 
 const ran: { id: string; conversation?: number }[] = []
@@ -127,4 +130,108 @@ it("runs the user's shortcuts as soon as they change, and never a key a recorder
   press('j', { ctrlKey: true }, page.querySelector('input')!)
   await settle()
   expect(ran.map((entry) => entry.id)).toEqual(['palette'])
+})
+
+it('matches Option-produced digit symbols but outsideInputs leaves editors and popups alone, preserving layer and recorder priority', async ({
+  onTestFinished,
+}) => {
+  await registry.setLoaders({
+    '/extensions/test/web.solid.tsx': async () => ({
+      default: {
+        commands: [
+          command('jump', 'alt+1', { outsideInputs: true, whileTyping: true }),
+          command('modified', 'alt+2'),
+        ],
+      },
+    }),
+  })
+  onTestFinished(installShortcuts())
+  const [open, setOpen] = createSignal(false)
+  const page = renderSolid(() => (
+    <>
+      <button type="button">Outside</button>
+      <input aria-label="Text field" />
+      <select aria-label="Choice">
+        <option>One</option>
+      </select>
+      <div contenteditable aria-label="Editor" />
+      <div data-composer-target="conversation">
+        <textarea aria-label="Composer" />
+      </div>
+      <Dialog open={!open()} modal={false}>
+        <DialogContent>
+          <DialogTitle>Popup</DialogTitle>
+          <button type="button" data-popup-action>
+            Popup item
+          </button>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={open()}>
+        <DialogContent>
+          <DialogTitle>Modal</DialogTitle>
+          <button type="button" data-dialog-action>
+            Dialog action
+          </button>
+        </DialogContent>
+      </Dialog>
+      <input aria-label="Recorder" onKeyDown={(event) => event.preventDefault()} readonly />
+    </>
+  ))
+  const at = (selector: string) => page.querySelector<HTMLElement>(selector)!
+  Object.defineProperty(at('[contenteditable]'), 'isContentEditable', { value: true })
+  const press = (target: HTMLElement, digit = 1) => {
+    target.focus()
+    expect(document.activeElement).toBe(target)
+    const event = new KeyboardEvent('keydown', {
+      key: digit === 1 ? '¡' : '™',
+      code: `Digit${digit}`,
+      altKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      bubbles: true,
+      cancelable: true,
+    })
+    target.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  expect(press(at('button'))).toBe(true)
+  for (const selector of [
+    'input',
+    'select',
+    '[contenteditable]',
+    'textarea',
+    '[data-popup-action]',
+  ])
+    expect(press(at(selector))).toBe(false)
+  expect(press(at('input'), 2)).toBe(true)
+  await settle()
+  expect(ran.map((entry) => entry.id)).toEqual(['jump', 'modified'])
+
+  setOpen(true)
+  flush()
+  await settle()
+  expect(press(at('[data-dialog-action]'))).toBe(false)
+  expect(press(at('[data-dialog-action]'), 2)).toBe(false)
+  const layerCalls: string[] = []
+  onTestFinished(
+    registerShortcut(
+      'alt+1',
+      () => {
+        layerCalls.push('dialog')
+      },
+      {
+        layer: at('[data-dialog-action]'),
+      },
+    ),
+  )
+  expect(press(at('[data-dialog-action]'))).toBe(true)
+  expect(layerCalls).toEqual(['dialog'])
+  setOpen(false)
+  flush()
+  await settle()
+
+  expect(press(at('[aria-label="Recorder"]'), 2)).toBe(true)
+  await settle()
+  expect(ran.map((entry) => entry.id)).toEqual(['jump', 'modified'])
 })

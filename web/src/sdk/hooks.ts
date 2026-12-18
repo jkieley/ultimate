@@ -20,6 +20,7 @@ import {
   flatten,
   getOwner,
   mapArray,
+  onCleanup,
   onSettled,
   reconcile,
   runWithOwner,
@@ -65,7 +66,7 @@ import type { UiUpdate, Widen } from './ui-state.ts'
 import type { State } from './store.ts'
 import { compactDocs, compactTools, provisionsOf } from './registry.ts'
 import { CompactEnabled } from './types.ts'
-import type { RootDocs, ComposerTarget, ShortcutMap } from './types.ts'
+import type { RootDocs, CommandContribution, ComposerTarget, ShortcutMap } from './types.ts'
 import type { ConversationSummary, RestartRequest } from '../../../shared/protocol.ts'
 import type { ToolCall } from '@earendil-works/pi-ai'
 import type { TranscriptFrame } from './transcript-frame.ts'
@@ -527,10 +528,21 @@ export const useReady = once((): Accessor<ReturnType<typeof registry.getReady>> 
 
 /** Core and extension commands, as the palette lists them. */
 export const useCommands = once((): Accessor<CommandItem[]> => {
-  const [shortcuts, setMap] = createSignal(shortcutMap.get())
-  shortcutMap.subscribe(() => setMap(shortcutMap.get()))
-  return createMemo(() => allCommands(useExtensions()(), shortcuts()))
+  const [commands, setCommands] = createSignal(allCommands())
+  const update = () => setCommands(allCommands())
+  registry.subscribe(update)
+  shortcutMap.subscribe(update)
+  return commands
 })
+
+/** Contributes a live command list in the surrounding extension's scope, removed when its component unmounts. */
+export function useCommandsContribution(commands: Accessor<readonly CommandContribution[]>): void {
+  const extension = useContext(ExtensionName)
+  if (!extension) throw new Error('Call useCommandsContribution inside an extension contribution')
+  const contribution = registry.contributeCommands(extension)
+  createEffect(commands, contribution.replace)
+  onCleanup(contribution.release)
+}
 
 /** Applies the user's shortcuts to every command, replacing the last map: `{ id: keys }`, `null` turns one off. */
 export const setShortcuts = (shortcuts: ShortcutMap) => shortcutMap.set(shortcuts)

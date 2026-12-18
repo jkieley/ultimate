@@ -16,6 +16,7 @@ const typing = (focused: Element | null) =>
 const plainKey = (keys: string) => !/\b(mod|alt|ctrl)\+/.test(keys)
 
 function allowedAt(command: CommandItem, keys: string, focused: Element | null) {
+  if (command.outsideInputs && (typing(focused) || inPopup(focused))) return false
   if (!plainKey(keys)) return true
   if (inDraftComposer(focused) || inPopup(focused)) return false
   if (inComposer(focused)) return !!command.whileTyping
