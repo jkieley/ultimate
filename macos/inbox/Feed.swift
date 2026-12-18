@@ -1,0 +1,336 @@
+import CFNetwork
+import Darwin
+import Foundation
+
+struct Project: Equatable, Sendable {
+    let id: String
+    let name: String
+    let root: String
+    let port: Int
+}
+
+struct InboxItem: Decodable, Equatable, Sendable {
+    let key: String
+    let title: String
+    let kind: String
+    let at: Double
+}
+
+struct InboxGroup: Equatable, Sendable {
+    let project: Project
+    let items: [InboxItem]?
+}
+
+struct InboxChange: Sendable {
+    let project: Project
+    let item: InboxItem
+}
+
+struct RunningProject: Equatable, Sendable {
+    let project: Project
+    let pid: pid_t
+
+    private struct Metadata: Decodable {
+        let root: String
+        let name: String
+    }
+
+    private struct Lock: Decodable {
+        let project: String
+        let port: Int
+        let pid: pid_t
+    }
+
+    static func discover(in directory: URL) -> [Self] {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: Array(keys)
+        ) else { return [] }
+        return entries.compactMap { entry in
+            guard let values = try? entry.resourceValues(forKeys: keys),
+                  values.isDirectory == true, values.isSymbolicLink == false,
+                  let lock = decode(Lock.self, at: entry.appendingPathComponent("ultimate.lock")),
+                  (1...65535).contains(lock.port), lock.pid > 0,
+                  kill(lock.pid, 0) == 0 || errno == EPERM,
+                  let metadata = decode(Metadata.self, at: entry.appendingPathComponent("project.json")),
+                  metadata.root.hasPrefix("/"), metadata.root.utf8.elementsEqual(lock.project.utf8) else { return nil }
+            return Self(
+                project: Project(id: entry.lastPathComponent, name: metadata.name, root: metadata.root, port: lock.port),
+                pid: lock.pid
+            )
+        }
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, at url: URL) -> T? {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink == false,
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+}
+
+struct InboxState {
+    private struct Identity: Hashable {
+        let id: String
+        let root: String
+    }
+
+    private var visible: [String: InboxGroup] = [:]
+    private var seen: [Identity: Set<String>] = [:]
+
+    var groups: [InboxGroup] {
+        visible.values.sorted { a, b in
+            let order = a.project.name.localizedStandardCompare(b.project.name)
+            return order == .orderedSame ? a.project.id < b.project.id : order == .orderedAscending
+        }
+    }
+
+    mutating func remove(_ id: String) {
+        visible.removeValue(forKey: id)
+    }
+
+    @discardableResult
+    mutating func update(_ project: Project, items: [InboxItem]?) -> [InboxChange] {
+        let ordered = items?.sorted { a, b in a.at == b.at ? a.key < b.key : a.at < b.at }
+        visible[project.id] = InboxGroup(project: project, items: ordered)
+        guard let ordered else { return [] }
+        let identity = Identity(id: project.id, root: project.root)
+        guard seen[identity] != nil else {
+            seen[identity] = Set(ordered.map(\.key))
+            return []
+        }
+        return ordered.compactMap { item in
+            seen[identity, default: []].insert(item.key).inserted ? InboxChange(project: project, item: item) : nil
+        }
+    }
+}
+
+private enum InboxLookupError: LocalizedError {
+    case unavailable, noLongerWaiting, appDidNotRespond
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: "This Ultimate project is offline or unreachable."
+        case .noLongerWaiting: "This item is no longer waiting."
+        case .appDidNotRespond:
+            "The Ultimate Chrome app did not respond. Bring its window to the front, reload it, and try again."
+        }
+    }
+}
+
+private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+private enum InboxClient {
+    struct Snapshot: Decodable {
+        let revision: String
+        let items: [InboxItem]
+    }
+
+    private struct OpenResult: Decodable {
+        let opened: Bool
+    }
+
+    private struct Reply<Result: Decodable>: Decodable {
+        let result: Result
+    }
+
+    private struct Request: Encodable {
+        let args: [String: String]
+    }
+
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.connectionProxyDictionary = [
+            kCFNetworkProxiesHTTPEnable as String: false,
+            kCFNetworkProxiesHTTPSEnable as String: false,
+            kCFNetworkProxiesSOCKSEnable as String: false,
+            kCFNetworkProxiesProxyAutoConfigEnable as String: false,
+            kCFNetworkProxiesProxyAutoDiscoveryEnable as String: false,
+        ]
+        config.timeoutIntervalForResource = 20
+        return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+    }
+
+    static func read(_ project: Project, since: String?, session: URLSession) async throws -> Snapshot {
+        try await call(
+            "waiting", project: project, args: since.map { ["since": $0] } ?? [:],
+            timeout: since == nil ? 4 : 20, session: session
+        )
+    }
+
+    static func open(_ project: Project, origin: String, key: String, session: URLSession) async throws -> Bool {
+        let result: OpenResult = try await call(
+            "open-installed", project: project, args: ["origin": origin, "key": key], timeout: 12, session: session
+        )
+        return result.opened
+    }
+
+    private static func call<Result: Decodable>(
+        _ action: String, project: Project, args: [String: String], timeout: TimeInterval, session: URLSession
+    ) async throws -> Result {
+        let origin = "http://127.0.0.1:\(project.port)"
+        guard (1...65535).contains(project.port),
+              let url = URL(string: origin + "/api/extensions/inbox/actions/" + action) else {
+            throw InboxLookupError.unavailable
+        }
+        var arguments = args
+        arguments["projectRoot"] = project.root
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.setValue(origin, forHTTPHeaderField: "Origin")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Request(args: arguments))
+        let (data, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw InboxLookupError.unavailable }
+        return try JSONDecoder().decode(Reply<Result>.self, from: data).result
+    }
+}
+
+@MainActor
+final class InboxFeed {
+    private struct Worker: Sendable {
+        let source: RunningProject
+        let task: Task<Void, Never>
+    }
+
+    private let directory: URL
+    private let changed: @MainActor ([InboxGroup], [InboxChange]) -> Void
+    private let session = InboxClient.session()
+    private var discovery: Task<Void, Never>?
+    private var workers: [String: Worker] = [:]
+    private var state = InboxState()
+    private var published: [InboxGroup]?
+
+    init(projectsDirectory: URL, changed: @escaping @MainActor ([InboxGroup], [InboxChange]) -> Void) {
+        self.directory = projectsDirectory
+        self.changed = changed
+    }
+
+    deinit {
+        discovery?.cancel()
+        for worker in workers.values { worker.task.cancel() }
+        session.invalidateAndCancel()
+    }
+
+    func start() {
+        guard discovery == nil else { return }
+        discovery = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.reconcile(force: false)
+            }
+        }
+        reconcile(force: false)
+    }
+
+    func refresh() {
+        if discovery == nil {
+            start()
+        } else {
+            reconcile(force: true)
+        }
+    }
+
+    func stop() {
+        discovery?.cancel()
+        discovery = nil
+        for (id, worker) in workers {
+            worker.task.cancel()
+            state.remove(id)
+        }
+        workers.removeAll()
+        published = nil
+    }
+
+    func resolve(projectID: String, key: String, at: Double) async throws -> Project {
+        let find = { RunningProject.discover(in: self.directory).first { $0.project.id == projectID } }
+        guard let running = find() else { throw InboxLookupError.unavailable }
+        let snapshot: InboxClient.Snapshot
+        do {
+            snapshot = try await InboxClient.read(running.project, since: nil, session: session)
+        } catch {
+            try Task.checkCancellation()
+            throw InboxLookupError.unavailable
+        }
+        try Task.checkCancellation()
+        guard find() == running else { throw InboxLookupError.unavailable }
+        guard snapshot.items.contains(where: { $0.key == key && $0.at == at }) else {
+            throw InboxLookupError.noLongerWaiting
+        }
+        return running.project
+    }
+
+    func openInstalledApp(project: Project, origin: String, key: String) async throws {
+        let opened: Bool
+        do {
+            opened = try await InboxClient.open(project, origin: origin, key: key, session: session)
+        } catch {
+            try Task.checkCancellation()
+            throw InboxLookupError.appDidNotRespond
+        }
+        try Task.checkCancellation()
+        guard opened else { throw InboxLookupError.appDidNotRespond }
+    }
+
+    private func reconcile(force: Bool) {
+        let sources = RunningProject.discover(in: directory)
+        let current = Dictionary(uniqueKeysWithValues: sources.map { ($0.project.id, $0) })
+        for (id, worker) in workers where current[id] != worker.source {
+            worker.task.cancel()
+            workers.removeValue(forKey: id)
+            state.remove(id)
+        }
+        for source in sources {
+            let project = source.project
+            if let worker = workers[project.id] {
+                guard force else { continue }
+                worker.task.cancel()
+            } else {
+                state.update(project, items: nil)
+            }
+            workers[project.id] = Worker(source: source, task: poll(project))
+        }
+        publish([])
+    }
+
+    private func poll(_ project: Project) -> Task<Void, Never> {
+        Task { [weak self, session] in
+            var revision: String?
+            while !Task.isCancelled {
+                let delay: Duration
+                do {
+                    let snapshot = try await InboxClient.read(project, since: revision, session: session)
+                    guard !Task.isCancelled, let self else { return }
+                    self.publish(self.state.update(project, items: snapshot.items))
+                    revision = snapshot.revision
+                    delay = .milliseconds(250)
+                } catch {
+                    guard !Task.isCancelled, let self else { return }
+                    self.publish(self.state.update(project, items: nil))
+                    revision = nil
+                    delay = .seconds(2)
+                }
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
+        }
+    }
+
+    private func publish(_ changes: [InboxChange]) {
+        let groups = state.groups
+        guard groups != published || !changes.isEmpty else { return }
+        published = groups
+        changed(groups, changes)
+    }
+}
