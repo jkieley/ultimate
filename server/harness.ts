@@ -6,11 +6,11 @@ import type { Source } from '../lib/project-paths.ts'
 import { compareExtensions } from '../lib/discovery.ts'
 import { acquireLock } from '../lib/lock.ts'
 import { identify } from '../lib/process-identity.ts'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import type { FauxProviderHandle } from '@earendil-works/pi-ai/providers/faux'
 import { startPiOpenTelemetry } from './pi-opentelemetry.ts'
-import { ModelRuntime, SettingsManager } from '@earendil-works/pi-coding-agent'
+import { getAgentDir, ModelRuntime, SettingsManager } from '@earendil-works/pi-coding-agent'
 import { createRegistry, defineDoc, Harness } from '@earendil-works/pi-durable'
 import type { JsonValue } from '@earendil-works/chord/json'
 import type { Context } from '@earendil-works/chord/context'
@@ -58,6 +58,7 @@ import { delegatedCore, isolateWork, workMemoryMax, workSpawn } from '../lib/cgr
 import { applyHttpProxySettings, configureHttpDispatcher } from './http.ts'
 import type { ConversationSummary, Notice } from '../shared/protocol.ts'
 import { createDrainer } from './drain.ts'
+import { settled } from '../lib/errors.shared.ts'
 
 export { context }
 export type { DrainOptions, RestartOptions } from './drain.ts'
@@ -175,10 +176,24 @@ export async function prepareHarness(options: HostOptions, holdWebForSwap?: Hold
   const home = options.home ?? process.env.ULTIMATE_HOME ?? projectHome(projectRoot, userHome)
   await mkdir(home, { recursive: true })
   const database = join(home, 'state.sqlite')
+  const piDirectory = resolve(getAgentDir())
+  const modelCatalog = {
+    modelsPath: join(piDirectory, 'models.json'),
+    modelsStorePath: startedOnOwnUserHome
+      ? privateModelsStore(userHome)
+      : join(piDirectory, 'models-store.json'),
+  }
   const runtime = await ModelRuntime.create({
     authContext: secretsAuthContext(userHome),
-    ...(startedOnOwnUserHome ? { modelsStorePath: privateModelsStore(userHome) } : {}),
+    ...modelCatalog,
   })
+  const refresh = runtime.refresh.bind(runtime)
+  let refreshed = Promise.resolve()
+  runtime.refresh = (refreshOptions) => {
+    const next = refreshed.then(() => refresh(refreshOptions))
+    refreshed = settled(next)
+    return next
+  }
   const settings = SettingsManager.create(projectRoot)
   const otel = await startPiOpenTelemetry(projectRoot).catch((error: unknown) => {
     options.report?.({
@@ -309,6 +324,9 @@ export async function prepareHarness(options: HostOptions, holdWebForSwap?: Hold
       await otel?.close()
     },
     modelRuntime: guardedRuntime,
+    modelCatalogFiles: Object.values(modelCatalog),
+    refreshModelCatalog: (signal: AbortSignal) =>
+      guardedRuntime.refresh({ allowNetwork: true, force: true, signal }),
     settings,
     registry,
     extensionOrders,

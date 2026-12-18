@@ -47,6 +47,10 @@ export async function extensionSettings(projectRoot: string, userHome?: string) 
       validLayers.set(path, layer)
     } catch (error) {
       if (isMissing(error)) validLayers.delete(path)
+      else if (error instanceof SyntaxError)
+        notices.push(
+          `${path}: SyntaxError: Fix the invalid JSON in this settings file and save it again.`,
+        )
       else notices.push(`${path}: ${String(error)}`)
     }
     for (const [name, enabled] of validLayers.get(path) ?? []) {

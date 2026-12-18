@@ -1047,6 +1047,37 @@ describe('web replica store', () => {
     store.stop()
   })
 
+  it('refreshes the open model catalog on its revision, not on settings or agent changes', async () => {
+    const { store, latest, fetch, models } = setup()
+    const source = latest()
+    source.open()
+    const system = {
+      process: { pid: 1, generation: 1 },
+      configuration: { settings: 0, agents: 0, models: 0 },
+    } as ServerEvents['system']
+    source.send('system', system)
+    await tick()
+    expect(models()).toBe(1)
+
+    const settingsChanged = { ...system, configuration: { settings: 1, agents: 1, models: 0 } }
+    source.send('system', settingsChanged)
+    expect(models()).toBe(1)
+    expect(store.getState().system?.configuration).toEqual(settingsChanged.configuration)
+
+    const stale = Promise.withResolvers<Response>()
+    fetch.mockReturnValueOnce(stale.promise)
+    const requestedBeforeRevision = store.refreshModels()
+    const live = { providers: [], models: [{ id: 'fresh', provider: 'faux' }] }
+    fetch.mockResolvedValueOnce(Response.json(live))
+    source.send('system', { ...system, configuration: { settings: 1, agents: 1, models: 1 } })
+    await tick()
+    stale.resolve(Response.json({ providers: [], models: [] }))
+    await requestedBeforeRevision
+    expect(models()).toBe(3)
+    expect(store.getState().models).toEqual(live)
+    store.stop()
+  })
+
   it('retries models a failed fetch left missing, also when the system info is unchanged', async () => {
     const { store, latest, fetch, models } = setup()
     latest().open()

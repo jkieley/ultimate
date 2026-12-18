@@ -11,16 +11,23 @@ import {
   totalmem,
   userInfo,
 } from 'node:os'
-import { relative, join } from 'node:path'
-import { projectSkills } from './skills.ts'
-import { projectName, projectSetup, projectSettings } from '../lib/project-setup.ts'
+import { dirname, relative, join, sep } from 'node:path'
+import { projectSkills, skillRoots } from './skills.ts'
+import {
+  projectDecision,
+  projectName,
+  projectSetup,
+  projectSettings,
+} from '../lib/project-setup.ts'
+import { discoveryRoots } from '../lib/project-paths.ts'
+import { extensionSettingsFiles } from '../lib/extension-settings.ts'
 import { loadProjectContextFiles } from '@earendil-works/pi-coding-agent'
 import type { ExtensionInfo, SystemInfo } from '../shared/protocol.ts'
 import type { Watch } from './extensions.ts'
 import type { PreparedHost } from './harness.ts'
 import { watchRoots } from './watch-roots.ts'
 import { exec as run } from '../lib/exec.ts'
-import { deadline } from '../lib/timers.shared.ts'
+import { batch, deadline } from '../lib/timers.shared.ts'
 import { corePath } from '../lib/layers.ts'
 import { meansNone, rebuiltOnOpen } from '../lib/errors.shared.ts'
 import { closeOnWatchError } from '../lib/watch.ts'
@@ -73,6 +80,24 @@ async function bytes(path: string) {
     return 0
   }
 }
+const inside = (directory: string, file: string) =>
+  file === directory || file.startsWith(directory + sep)
+const agentIn = (directory: string, file: string) =>
+  file === directory || (dirname(file) === directory && file.endsWith('.md'))
+
+function extensionAgentsChanged(directory: string, file: string, event: string | undefined) {
+  if (!inside(directory, file)) return false
+  const parts = relative(directory, file).split(sep)
+  if (parts.length === 1) return event !== 'change'
+  if (parts[1] === 'api.ts') return parts.length === 2
+  return agentIn(join(directory, parts[0], 'agents'), file)
+}
+
+async function sameFile(left: string, right: string) {
+  const [a, b] = await Promise.all([stat(left).catch(meansNone), stat(right).catch(meansNone)])
+  return a && b && a.dev === b.dev && a.ino === b.ino
+}
+
 export async function createSystem(
   host: PreparedHost,
   watchRepo: Watch,
@@ -98,6 +123,8 @@ export async function createSystem(
   let lastGit = 0
   let closed = false
   let chain = Promise.resolve()
+  const configuration = { settings: 0, agents: 0, models: 0 }
+  const [userSettings, localSettings] = extensionSettingsFiles(host.projectRoot, host.userHome)
   const reportError = (error: unknown) => notice(`System refresh failed: ${String(error)}`)
   async function refresh(git = false) {
     if (git) {
@@ -113,13 +140,16 @@ export async function createSystem(
     }
     const cpu = cpus()
     let settingsError: string | undefined
-    const settings = await projectSettings(host.projectRoot, host.userHome, (message) => {
-      settingsError = message
-      notice(message)
-    })
+    const settings = (await sameFile(userSettings, localSettings))
+      ? {}
+      : await projectSettings(host.projectRoot, host.userHome, (message) => {
+          settingsError = message
+          notice(message)
+        })
     value = {
       draining: host.draining(),
       build: host.build(),
+      configuration: { ...configuration },
       project: {
         root: host.projectRoot,
         name: projectName(host.projectRoot, settings),
@@ -179,44 +209,101 @@ export async function createSystem(
     if (!closed) chain = chain.then(() => refresh()).catch(reportError)
     return chain
   }
+  const configChanges = new Set<'settings' | 'agents'>()
+  const publishConfiguration = batch(100, () => {
+    for (const key of configChanges) configuration[key]++
+    configChanges.clear()
+    rebuiltOnOpen('open reads configuration again', changed())
+  })
+  let catalogReload: Promise<void> | undefined
+  let reloadAgain = false
+  const reloadCatalog = batch(100, () => {
+    reloadAgain = true
+    catalogReload ??= (async () => {
+      while (reloadAgain) {
+        if (closed) break
+        reloadAgain = false
+        await host.modelRuntime.refresh({ allowNetwork: false })
+        configuration.models++
+        await changed()
+      }
+    })()
+      .catch(reportError)
+      .finally(() => {
+        catalogReload = undefined
+      })
+  })
+  const trust = join(host.userHome, '.ultimate/trust.json')
   const secrets = join(host.userHome, '.ultimate/secrets.json')
-  const schedule = (_event?: string, path?: string | null) => {
-    if (path === secrets) {
-      rebuiltOnOpen('open reads secrets again', changed())
-      rebuiltOnOpen(
-        'open checks provider auth again',
-        host.modelRuntime.refresh({ allowNetwork: false }),
-      )
+  const catalogFiles = new Set([...host.modelCatalogFiles, secrets])
+  const sources = discoveryRoots(host.ultimateRoot, host.projectRoot, host.userHome)
+  const skills = skillRoots(host, host.projectRoot, true).map(([folder]) => folder)
+  const globalSkills = new Set(skillRoots(host, host.projectRoot, false).map(([folder]) => folder))
+  let decision = projectDecision(host.projectRoot, host.userHome)
+  const schedule = (event?: string, path?: string | null) => {
+    if (closed) return
+    if (path && catalogFiles.has(path)) {
+      reloadCatalog()
       return
     }
+    if (path === trust) {
+      const next = projectDecision(host.projectRoot, host.userHome)
+      if (decision !== next) {
+        configChanges.add('settings')
+        configChanges.add('agents')
+        decision = next
+      }
+    } else if (path === userSettings || (path === localSettings && decision === true)) {
+      configChanges.add('settings')
+    } else if (
+      path &&
+      (skills.some(
+        (folder) => (decision === true || globalSkills.has(folder)) && inside(folder, path),
+      ) ||
+        sources.some(
+          ({ source, path: folder }) =>
+            (source !== 'project' || decision === true) &&
+            (agentIn(join(folder, 'agents'), path) ||
+              extensionAgentsChanged(join(folder, 'extensions'), path, event)),
+        ))
+    ) {
+      configChanges.add('agents')
+    }
+    if (configChanges.size) publishConfiguration()
     if (path && corePath(relative(host.ultimateRoot, path))) {
       coreStale = true
       code.coreStale = true
     }
-    if (closed || cancelRefresh) return
+    if (cancelRefresh) return
     cancelRefresh = deadline(Math.max(100, 2000 - (Date.now() - lastGit)), () => {
       cancelRefresh = undefined
       chain = chain.then(() => refresh(true)).catch(reportError)
     })
   }
   const unwatch = watchRepo((watcher) => {
-    const sourceRootsExcludingStorageHome = [
-      host.ultimateRoot,
-      join(host.projectRoot, '.ultimate'),
-      join(host.userHome, '.ultimate/extensions'),
-      join(host.userHome, '.ultimate/skills'),
-      join(host.projectRoot, '.agents/skills'),
-      join(host.projectRoot, '.pi/skills'),
+    const projectConfig = join(host.projectRoot, '.ultimate')
+    const resources = [
+      ...sources.map(({ path }) => join(path, 'agents')),
+      ...skills,
+      userSettings,
+      localSettings,
+      trust,
+      ...catalogFiles,
     ]
-    const secretsClearMissingSecretNotices = secrets
-    watcher.add([...sourceRootsExcludingStorageHome, secretsClearMissingSecretNotices])
+    const roots = [host.ultimateRoot, projectConfig, ...resources]
+    watcher.add(
+      [...new Set(roots)].filter(
+        (root) => !roots.some((parent) => parent !== root && inside(parent, root)),
+      ),
+    )
     const stopRoots = watchRoots(
-      [join(host.projectRoot, '.ultimate')],
+      [projectConfig, ...resources],
       (root) => {
         watcher.add(root)
-        schedule()
+        schedule('add', root)
       },
       notice,
+      (root) => schedule('unlink', root),
     )
     watcher.on('all', schedule)
     return () => {
@@ -243,8 +330,11 @@ export async function createSystem(
     async close() {
       closed = true
       cancelRefresh?.()
+      publishConfiguration.cancel()
+      reloadCatalog.cancel()
       unwatch()
       headMoves?.close()
+      await catalogReload
       await chain
     },
   }
