@@ -172,7 +172,7 @@ function Trigger(props: { current: Current; family: FamilyView | undefined }) {
         toolbarButton,
         'min-w-0 shrink',
         byId &&
-          'max-w-80 text-left @max-lg:grid @max-lg:h-9 @max-lg:grid-cols-[auto_minmax(0,1fr)] @max-lg:content-center @max-lg:gap-y-0 @max-lg:px-1.5',
+          'max-w-80 text-left @max-2xl:grid @max-2xl:h-9 @max-2xl:grid-cols-[auto_minmax(0,1fr)] @max-2xl:content-center @max-2xl:gap-y-0 @max-2xl:px-1.5',
       )}
       title={description()}
     >
@@ -183,11 +183,11 @@ function Trigger(props: { current: Current; family: FamilyView | undefined }) {
         {byId ? modelId() : (family() ?? modelId())}
       </span>
       <Show when={thinking()}>
-        <span class={cn('shrink-0 opacity-50', byId && '@max-lg:hidden')}>·</span>
+        <span class={cn('shrink-0 opacity-50', byId && '@max-2xl:hidden')}>·</span>
         <span
           class={cn(
             'flex shrink-0 items-center gap-1.5',
-            byId && '@max-lg:col-span-2 @max-lg:gap-1 @max-lg:text-[0.6875rem]',
+            byId && '@max-2xl:col-span-2 @max-2xl:gap-1 @max-2xl:text-[0.6875rem]',
           )}
         >
           <span>{thinking()}</span>
@@ -209,7 +209,7 @@ function Trigger(props: { current: Current; family: FamilyView | undefined }) {
           </Show>
         </span>
       </Show>
-      <Down class={byId ? '@max-lg:hidden' : undefined} />
+      <Down class={byId ? '@max-2xl:hidden' : undefined} />
     </PopoverTrigger>
   )
 }
