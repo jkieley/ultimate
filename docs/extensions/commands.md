@@ -20,12 +20,12 @@ through `useCommands()`; a message-action component can pass its entry's id to a
 `getConversation(context.conversationId)` and `getState()`, not hooks, and act on `context.conversationId`.
 
 Plain keys and Shift+letter never fire while the user types; chords with `mod`, `alt`, or `ctrl` do. A plain key that
-must work in the composer too sets `whileTyping: true`, as Escape (`agent.stop`) and Shift+Tab
-(`model.thinking.cycle`) do; it fires while the user types in the composer, not in other inputs, and still leaves the
-key to an open dialog, which closes or moves focus with it. Set `outsideInputs: true` to leave even modified chords
-alone when focus is in an input, composer, editable element or popup. This keeps, for example, Option+1 available to type
-`¡` on macOS. It takes precedence over `whileTyping` and affects only the shortcut, not running the command from the
-palette. Dialog layers and fields that record their own keys still get first pick.
+must work in a conversation composer too sets `whileTyping: true`, as Escape (`agent.stop`) and Shift+Tab
+(`model.thinking.cycle`) do. Set `outsideInputs: true` to leave even modified chords alone when focus is in an editable
+field or popup. Combine the two to reserve a chord in composer textareas without taking it from other fields:
+project jumps take Option+1 from the composer on macOS, but it still types `¡` elsewhere. These flags affect the
+shortcut only, not running the command from the palette. Popup and dialog focus still block these shortcuts, and
+fields that record their own keys get first pick.
 
 ## Commands from a component
 

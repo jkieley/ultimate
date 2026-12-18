@@ -41,6 +41,7 @@ export function ProjectBindings() {
       keys: `${isMac ? 'alt' : 'ctrl+alt'}+${digit}`,
       group: 'Projects',
       outsideInputs: true,
+      whileTyping: true,
       run: () => {
         if (href) navigateProject(project.url, href)
       },
