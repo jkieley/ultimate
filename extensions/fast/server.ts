@@ -1,3 +1,5 @@
+import { BACKGROUND_CONTEXT, withAbortSignal } from '@earendil-works/chord/context'
+import type { Context } from '@earendil-works/chord/context'
 import { lazyStream } from '@earendil-works/pi-ai'
 import type { ProviderStreams } from '@earendil-works/pi-ai'
 import { openAICodexResponsesApi } from '@earendil-works/pi-ai/api/openai-codex-responses.lazy'
@@ -9,14 +11,21 @@ import {
   hook,
   ProviderDoc,
 } from '@earendil-works/pi-durable'
+import type { ConversationId, DocumentReader } from '@earendil-works/pi-durable'
 import { agentDefinitions, previewModel } from '../../lib/agents.ts'
 import { Family } from '../../shared/model-family.ts'
 import { Profile } from '../subagents/api.ts'
 import { readSettings, updateSettings, userSettingsPath } from '../../lib/settings.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { implementAction } from '../../lib/actions.ts'
-import { FAST_PROVIDERS, fastProvider } from './providers.shared.ts'
-import { SetAction, SetGlobalAction, SetUltraFastAction, StatusAction } from './refs.ts'
+import { FAST_PROVIDERS, fastProvider, requestTier } from './providers.shared.ts'
+import {
+  ScopedFastAction,
+  SetAction,
+  SetGlobalAction,
+  SetUltraFastAction,
+  StatusAction,
+} from './refs.ts'
 
 type Overlay = Parameters<ExtensionHost['modelRuntime']['registerProvider']>[1]
 type Stream = NonNullable<Overlay['streamSimple']>
@@ -79,8 +88,42 @@ const setMode = (ref: typeof SetGlobalAction, key: 'fastMode' | 'ultraFastMode')
     return status(host)
   })
 
+async function scopedFast(
+  host: ExtensionHost,
+  read: Pick<DocumentReader, 'snapshot'>,
+  conversationId: ConversationId,
+  context: Context,
+) {
+  const ref = (await read.snapshot(AgentDoc, conversationId, context))?.model
+  const model = ref ? `${ref.provider}/${ref.modelId}` : null
+  if (!model || !fastProvider(model)) return { model, family: null, fast: false }
+
+  const family = (await read.snapshot(Family, conversationId, context))?.name ?? null
+  const profile = await read.snapshot(Profile, conversationId, context)
+  const name = profile?.adhoc
+    ? undefined
+    : (profile?.definition ?? (await read.snapshot(host.metadata, conversationId, context))?.label)
+  const { definitions, families } = await agentDefinitions(host)
+  const fast =
+    !!(family && families[family]?.fast) ||
+    definitions.some((definition) => definition.name === name && definition.fast)
+  return { model, family, fast }
+}
+
 export const actions = {
   status: implementAction(StatusAction, async (_args, { host }) => status(host)),
+  scopedFast: implementAction(ScopedFastAction, async (_args, { host, conversationId, signal }) => {
+    if (conversationId === undefined) return null
+    return {
+      conversationId,
+      ...(await scopedFast(
+        host,
+        host.harness(),
+        conversationId,
+        withAbortSignal(signal, BACKGROUND_CONTEXT),
+      )),
+    }
+  }),
   setGlobal: setMode(SetGlobalAction, 'fastMode'),
   setUltraFast: setMode(SetUltraFastAction, 'ultraFastMode'),
   set: implementAction(SetAction, async (args, { host }) => {
@@ -115,18 +158,18 @@ export function fastStream(
 ): Stream {
   return (model, context, options) =>
     lazyStream(model, async () => {
-      if (!fastProvider(`${model.provider}/`)) return api.streamSimple(model, context, options)
+      const key = `${model.provider}/${model.id}`
+      if (!fastProvider(key)) return api.streamSimple(model, context, options)
       const codex = model.provider === 'openai-codex'
       const scoped = options?.sessionId !== undefined && fastSessions.has(options.sessionId)
       const saved = codex || !scoped ? await settings() : undefined
-      const ultra = codex && saved?.ultraFast
-      if (
-        !ultra &&
-        !scoped &&
-        !saved?.global &&
-        !saved?.models().has(`${model.provider}/${model.id}`)
+      const tier = requestTier(
+        key,
+        scoped,
+        saved && { ...saved, listed: () => saved.models().has(key) },
       )
-        return api.streamSimple(model, context, options)
+      if (tier === 'standard') return api.streamSimple(model, context, options)
+      const ultra = tier === 'ultra-fast'
       // Pi upstream: @earendil-works/pi-ai@1.10.0 src/api/simple-options.ts — simple stream options drop serviceTier, so it goes into the payload. Drop when buildBaseOptions forwards serviceTier and Pi Durable stream settings accept it.
       return api.streamSimple(model, context, {
         ...options,
@@ -165,21 +208,8 @@ export default function fastExtension(host: ExtensionHost) {
         beforeRequest: async (_request, api, context) => {
           const provider = await api.snapshot(ProviderDoc, api.conversationId, context)
           if (!provider) return
-          const model = (await api.snapshot(AgentDoc, api.conversationId, context))?.model
-          let priority = false
-          if (model && fastProvider(`${model.provider}/`)) {
-            const family = (await api.snapshot(Family, api.conversationId, context))?.name
-            const profile = await api.snapshot(Profile, api.conversationId, context)
-            const name = profile?.adhoc
-              ? undefined
-              : (profile?.definition ??
-                (await api.snapshot(host.metadata, api.conversationId, context))?.label)
-            const { definitions, families } = await agentDefinitions(host)
-            priority =
-              !!(family && families[family]?.fast) ||
-              definitions.some((definition) => definition.name === name && definition.fast)
-          }
-          if (!priority) fastSessions.delete(provider.sessionId)
+          const { fast } = await scopedFast(host, api, api.conversationId, context)
+          if (!fast) fastSessions.delete(provider.sessionId)
           else if (!fastSessions.has(provider.sessionId)) {
             if (fastSessions.size >= 10_000)
               fastSessions.delete(fastSessions.values().next().value!)

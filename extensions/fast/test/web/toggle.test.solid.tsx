@@ -1,7 +1,8 @@
 import { settle } from '@ui-sdk/core/testing'
 import { createAgent } from '@ui-sdk/solid/agent'
-import { flush } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { parseConversationId } from '../../../../lib/ids.shared.ts'
 import type { StreamedView } from '../../../../shared/protocol.ts'
 import { FakeSource, fakeSubscriptions } from '../../../../test/web/fake-source.ts'
 import { allowAgentNameCollisions, renderSolid } from '../../../../test/web/solid-dom-setup.ts'
@@ -14,6 +15,7 @@ const harness = vi.hoisted(() => ({
   ultraFast: false,
   write: undefined as Promise<Response> | undefined,
   refresh: undefined as Promise<Response> | undefined,
+  scoped: undefined as { family: string | null; fast: boolean } | undefined,
   server: undefined as ReturnType<typeof fakeSubscriptions> | undefined,
 }))
 vi.mock('../../../../web/src/sdk/client.ts', async () => {
@@ -32,9 +34,17 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
       return Response.json({ result: { families: [] } })
     const match = /^\/api\/extensions\/(?:fast|models)\/actions\/(\w+)$/.exec(input as string)
     if (!match) return subscriptions.handle(input as string, init) ?? Response.json({ ok: true })
-    const { args } = JSON.parse(init?.body as string) as {
+    const { args, conversationId } = JSON.parse(init?.body as string) as {
       args: { model: string; on: boolean } | null
+      conversationId?: number
     }
+    if (match[1] === 'scopedFast')
+      return Response.json({
+        result:
+          conversationId === 2 && harness.scoped
+            ? { conversationId, model: 'openai-codex/gpt-test', ...harness.scoped }
+            : null,
+      })
     harness.requests.push({
       name: match[1],
       body: args,
@@ -78,8 +88,9 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
 })
 
 import { registry, store } from '../../../../web/src/sdk/client.ts'
+import { ScopedConversation, useProvided } from '@/sdk/solid'
 import { ModelControl } from '../../../models/toolbar.solid.tsx'
-import { FamilyPopover } from '../../../models/ui.solid.tsx'
+import { FamilyPopover, RequestedSpeed } from '../../../models/ui.solid.tsx'
 import fast from '../../web.solid.tsx'
 import { FastToggle } from '../../toggle.solid.tsx'
 import { FastSettings } from '../../settings.solid.tsx'
@@ -101,6 +112,7 @@ beforeEach(async ({ onTestFinished }) => {
   harness.ultraFast = false
   harness.write = undefined
   harness.refresh = undefined
+  harness.scoped = undefined
   store.show(1 as never)
   store.start()
   onTestFinished(() => store.stop())
@@ -114,6 +126,33 @@ const toggle = () =>
   agent.snapshot().find((entry) => !entry.offPage && entry.label === 'Fast mode')!
 const turnOn = () =>
   agent.act({ steps: [{ ref: toggle().ref, action: 'setChecked', args: [true] }] })
+
+it('updates requested speed when the scoped conversation changes families without changing models', async () => {
+  const [family, setFamily] = createSignal<string>()
+  harness.scoped = { family: null, fast: false }
+  function Probe() {
+    const speed = useProvided(RequestedSpeed, () => ({
+      model: 'openai-codex/gpt-test',
+      family: family(),
+    }))
+    return <span>{speed()}</span>
+  }
+  const page = renderSolid(() => (
+    <ScopedConversation id={parseConversationId(2)}>
+      <Probe />
+    </ScopedConversation>
+  ))
+  expect(page.textContent).toBe('unknown')
+  await settle()
+  expect(page.textContent).toBe('standard')
+
+  harness.scoped = { family: 'review', fast: true }
+  setFamily('review')
+  flush()
+  expect(page.textContent).toBe('unknown')
+  await settle()
+  expect(page.textContent).toBe('fast')
+})
 
 it('sets Fast for the shown model from the model popover as the agent', async () => {
   renderSolid(() => <ModelControl />)

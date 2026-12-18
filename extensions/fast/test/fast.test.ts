@@ -4,7 +4,7 @@ import { createAssistantMessageEventStream } from '@earendil-works/pi-ai'
 import type { Api, Model, ProviderStreams, SimpleStreamOptions } from '@earendil-works/pi-ai'
 import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux'
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript'
-import { AgentDoc } from '@earendil-works/pi-durable'
+import { AgentDoc, ProviderDoc } from '@earendil-works/pi-durable'
 import type { GenerationHooks, HookApi, JsonObject } from '@earendil-works/pi-durable'
 import { expect, it, vi } from 'vitest'
 import type { ActionContext } from '../../../server/actions.ts'
@@ -135,14 +135,14 @@ it('toggles a model in the user settings and refuses while the project decides',
 })
 
 function installedFast(
-  host: Pick<
+  paths: Pick<
     Parameters<typeof fastExtension>[0],
     'userHome' | 'ultimateRoot' | 'projectRoot' | 'projectSettings'
   >,
 ) {
   const providers = new Map<string, { streamSimple: ReturnType<typeof fastStream> }>()
   const resources = new Map<string, unknown>()
-  const extension = fastExtension({
+  const host = {
     notice: () => {},
     onClose: () => {},
     resource: (key: string, create: () => unknown) => {
@@ -156,12 +156,12 @@ function installedFast(
       registry: { getAll: () => [] },
       getAvailableSnapshot: () => [],
     },
-    ...host,
-  } as unknown as Parameters<typeof fastExtension>[0])
-  return { extension, providers, resources }
+    ...paths,
+  } as unknown as Parameters<typeof fastExtension>[0]
+  return { extension: fastExtension(host), host, providers, resources }
 }
 
-it('applies definition and family Fast opt-ins independently on OpenAI requests', async () => {
+it('reads the same scoped Fast opt-ins that the request hook applies', async () => {
   const userHome = await temp()
   const repo = await temp()
   await mkdir(join(repo, 'agents'), { recursive: true })
@@ -172,72 +172,72 @@ it('applies definition and family Fast opt-ins independently on OpenAI requests'
     )
   await agent('worker', 'fast: true\n')
   await agent('coordinator')
-  // 1: an automation run of worker (label 'automation'), 2: a branch (labelled coordinator), 3: a worker on the OpenAI API,
-  // 4: a worker on another provider.
-  const conversations: Record<number, { label: string; definition?: string; provider: string }> = {
+  const conversations: Record<
+    number,
+    { label: string; definition?: string; adhoc?: true; provider: string }
+  > = {
     1: { label: 'automation', definition: 'worker', provider: 'openai-codex' },
     2: { label: 'coordinator', provider: 'openai-codex' },
-    3: { label: 'worker', definition: 'worker', provider: 'openai' },
+    3: { label: 'worker', provider: 'openai' },
     4: { label: 'worker', definition: 'worker', provider: 'anthropic' },
+    5: { label: 'worker', adhoc: true, provider: 'openai-codex' },
   }
-  const { extension, providers, resources } = installedFast({
+  const { extension, host, providers, resources } = installedFast({
     userHome,
     ultimateRoot: repo,
     projectRoot: repo,
     projectSettings: async () => ({}),
   })
   const hooks = extension.hooks![0].handlers as GenerationHooks
-  const request = async (conversationId: number) => {
-    const api = {
-      conversationId,
-      snapshot: async (token: unknown) => {
-        const own = conversations[conversationId]
-        if (token === Metadata) return { label: own.label }
-        if (token === Family) return { name: conversationId === 2 ? 'review' : 'default' }
-        if (token === Profile) return own.definition ? { definition: own.definition } : undefined
-        if (token === AgentDoc) return { model: { provider: own.provider, modelId: 'gpt-6.1-sol' } }
-        return { sessionId: `s${conversationId}` }
-      },
-    } as unknown as HookApi
-    await hooks.beforeRequest({ messages: [] }, api, hookContext)
+  const snapshot = async (token: unknown, id: number) => {
+    const own = conversations[id]
+    if (token === Metadata) return { label: own.label }
+    if (token === Family) return { name: id === 2 ? 'review' : 'default' }
+    if (token === Profile) return { definition: own.definition, adhoc: own.adhoc }
+    if (token === AgentDoc) return { model: { provider: own.provider, modelId: 'gpt-6.1-sol' } }
+    if (token === ProviderDoc) return { sessionId: `s${id}` }
+    throw new Error(`Unexpected snapshot token: ${String(token)}`)
   }
-  for (const id of [1, 2, 3, 4]) await request(id)
-  // The overlay's stream decides by session; swap in a recorder for the real Responses API.
-  const { payloads, api } = recordingApi()
-  const sessions = resources.get('fast.sessions') as Set<string>
-  const stream = fastStream(
-    async () => ({ global: false, ultraFast: false, models: () => new Set() }),
-    api,
-    sessions,
-  )
-  await stream(model('gpt-6.1-sol'), context, { sessionId: 's1' }).result()
-  await stream(model('gpt-6.1-sol'), context, { sessionId: 's2' }).result()
-  await stream(model('gpt-6.1-sol', 'openai'), context, { sessionId: 's3' }).result()
-  expect(payloads).toEqual([
-    { model: 'gpt-6.1-sol', service_tier: 'priority' },
-    { model: 'gpt-6.1-sol' },
-    { model: 'gpt-6.1-sol', service_tier: 'priority' },
-  ])
-  // Only the OpenAI providers carry the overlay: a worker on another provider never reaches fastStream.
-  expect(sessions.has('s4')).toBe(false)
-  expect([...providers.keys()].toSorted()).toEqual(['openai', 'openai-codex'])
-  // A definition that drops fast takes its sessions off the priority tier at the next request.
-  await agent('worker')
-  await request(1)
-  expect(sessions.has('s1')).toBe(false)
+  const actionHost = { ...host, harness: () => ({ snapshot }) }
+  const signal = new AbortController().signal
+  const check = async (conversationId: number, fast: boolean) => {
+    const { provider } = conversations[conversationId]
+    const modelId = 'gpt-6.1-sol'
+    const sessionId = `s${conversationId}`
+    const ctx = { host: actionHost, conversationId, signal } as unknown as ActionContext
+    expect(await actions.scopedFast(null, ctx)).toEqual({
+      conversationId,
+      model: `${provider}/${modelId}`,
+      family: provider === 'anthropic' ? null : conversationId === 2 ? 'review' : 'default',
+      fast,
+    })
+    const api = { conversationId, snapshot } as unknown as HookApi
+    await hooks.beforeRequest({ messages: [] }, api, hookContext)
+    const overlay = providers.get(provider)
+    const sessions = resources.get('fast.sessions') as Set<string>
+    expect(sessions.has(sessionId)).toBe(fast)
+    const before = recording.payloads.length
+    await overlay?.streamSimple(model(modelId, provider), context, { sessionId }).result()
+    expect(recording.payloads.slice(before)).toEqual(
+      provider === 'anthropic'
+        ? []
+        : [fast ? { model: modelId, service_tier: 'priority' } : { model: modelId }],
+    )
+  }
+  await check(1, true)
+  await check(2, false)
+  await check(3, true)
+  await check(4, false)
+  expect(providers.has('anthropic')).toBe(false)
+  await check(5, false)
 
   // Same model, different recorded families. Only review opts in.
+  await agent('worker')
   await updateSettings(userSettingsPath(userHome), (settings) => {
     settings.modelFamilies = { families: { review: { fast: true } } }
   })
-  for (const id of [1, 2]) {
-    await request(id)
-    await stream(model('gpt-6.1-sol'), context, { sessionId: `s${id}` }).result()
-  }
-  expect(payloads.slice(-2)).toEqual([
-    { model: 'gpt-6.1-sol' },
-    { model: 'gpt-6.1-sol', service_tier: 'priority' },
-  ])
+  await check(1, false)
+  await check(2, true)
 })
 
 it('persists machine-wide Fast without changing scoped choices and reads it on every overlay request', async () => {
