@@ -1,4 +1,5 @@
 import { createMemo, createRoot, createSignal, onSettled } from 'solid-js'
+import { readyWindowParam } from './project-stream.ts'
 
 export function useExternal<T>(get: () => T, subscribe: (notify: () => void) => () => void) {
   const [value, setValue] = createSignal<T>(get)
@@ -20,6 +21,7 @@ export function standaloneProjectHref(href: string = location.href) {
   const url = new URL(href)
   url.searchParams.delete('shell')
   url.searchParams.delete('projectView')
+  url.searchParams.delete(readyWindowParam)
   url.searchParams.set(standaloneProjectParam, '')
   return url.href
 }

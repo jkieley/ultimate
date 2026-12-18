@@ -22,8 +22,7 @@ export function residentOrigin(project: RunningProject, page: Page): string | un
 }
 
 export type ProjectFrameMessage =
-  | { projectView: 'ready' }
-  | { projectView: 'loading' }
+  | { projectView: 'ready' | 'loading' | 'owner' | 'contended' | 'capacity' }
   | { projectView: 'parked-focus' }
   | { projectView: 'disable' }
   | { projectView: 'unavailable' }
@@ -44,6 +43,9 @@ export function projectFrameMessage(value: unknown): ProjectFrameMessage | undef
     switch (projectView) {
       case 'ready':
       case 'loading':
+      case 'owner':
+      case 'contended':
+      case 'capacity':
       case 'parked-focus':
       case 'disable':
       case 'unavailable':

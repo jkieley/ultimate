@@ -3,6 +3,7 @@ import { App } from './app/App.solid.tsx'
 import { PageBoundary } from './app/page-failure.solid.tsx'
 import { loadExtensions } from './extensions.ts'
 import { bundle, store, uiAgent } from './sdk/client.ts'
+import { startPageStream } from './sdk/project-stream.ts'
 
 const navigation = performance.getEntriesByType('navigation')[0] as
   | (PerformanceNavigationTiming & { activationStart?: number })
@@ -23,12 +24,13 @@ function startExtensions() {
 
 startExtensions()
 
-store.start()
-addEventListener('pagehide', (event) => {
-  if (event.persisted) store.stop()
-})
+let stream = new AbortController()
+startPageStream(store, stream.signal)
+addEventListener('pagehide', () => stream.abort())
 addEventListener('pageshow', (event) => {
-  if (event.persisted) store.start()
+  if (!event.persisted) return
+  stream = new AbortController()
+  startPageStream(store, stream.signal)
 })
 addEventListener('online', store.checkStream)
 document.addEventListener('visibilitychange', () => {

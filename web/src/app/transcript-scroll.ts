@@ -5,6 +5,7 @@ import type { Accessor } from 'solid-js'
 import { parseEntryId } from '../../../lib/ids.shared.ts'
 import { covered, useEvent, useStore } from '../sdk/hooks.ts'
 import type { createTranscriptFrame } from '../sdk/hooks.ts'
+import { residentProjectView } from '../sdk/page.ts'
 import { keepAcrossReload, takeFromLastPage } from '../sdk/resume.ts'
 import { anchorSelector } from './compact.ts'
 import { follow } from './follow.ts'
@@ -65,7 +66,14 @@ export function createScrollKeeper(options: {
     })
     scroll.style.overflowAnchor = 'none'
     setScroller(controller)
-    if (id !== undefined && !restored() && !covered() && hasRows() && !reducedMotion())
+    if (
+      !residentProjectView &&
+      id !== undefined &&
+      !restored() &&
+      !covered() &&
+      hasRows() &&
+      !reducedMotion()
+    )
       fadeInRowsNearTheEnd(scroll, content)
     const release =
       id === undefined

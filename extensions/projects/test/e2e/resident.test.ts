@@ -12,9 +12,7 @@ import { post, prebuiltServer, temp } from '../../../../test/helpers.ts'
 
 const newPage = browserPages(chromium)
 
-it('preloads live projects without input, switches in one document, and opens a standalone view on request', async ({
-  onTestFinished,
-}) => {
+async function projects(onTestFinished: (cleanup: () => Promise<void>) => void) {
   const userHome = await temp('ultimate-project-resident-')
   await mkdir(join(userHome, '.ultimate'))
   await writeFile(
@@ -52,8 +50,27 @@ it('preloads live projects without input, switches in one document, and opens a 
   expect(
     (await post(a, '/api/extensions/projects/actions/pin', { args: { pinned: true } })).status,
   ).toBe(200)
+  return [a, b] as const
+}
 
+it('preloads live projects without input, switches in one document, and opens a standalone view on request', async ({
+  onTestFinished,
+}) => {
+  const [a, b] = await projects(onTestFinished)
   const page = await newPage({ viewport: { width: 1280, height: 900 } })
+  await page.addInitScript(() => {
+    if (!location.search.includes('projectView=')) return
+    const sample = (event: MessageEvent) => {
+      if (event.source !== parent || event.data?.projectView !== 'active' || !event.data.active)
+        return
+      const rows = document.querySelectorAll('[data-ui="transcript"] > [data-entry-id]')
+      document.documentElement.dataset.firstTranscriptOpacity = JSON.stringify(
+        [...rows].map((row) => getComputedStyle(row).opacity),
+      )
+      removeEventListener('message', sample)
+    }
+    addEventListener('message', sample)
+  })
   const aUrl = `${a.url}/?conversation=${a.id}`
   const preload = Promise.withResolvers<Route>()
   await page.route(
@@ -102,6 +119,13 @@ it('preloads live projects without input, switches in one document, and opens a 
   ).toEqual([false, false, false])
   const bReply = bApp.getByText(b.reply, { exact: true })
   await bReply.waitFor({ state: 'attached' })
+  const firstPaint = peer.locator('html[data-first-transcript-opacity]')
+  await firstPaint.waitFor({ state: 'attached' })
+  const opacity: string[] = JSON.parse(
+    (await firstPaint.getAttribute('data-first-transcript-opacity'))!,
+  )
+  expect(opacity.length).toBeGreaterThan(0)
+  expect([...new Set(opacity)]).toEqual(['1'])
 
   const editor = (id: number) => `[data-ui="composer"] textarea[data-conversation="${id}"]`
   const aEditor = aApp.locator(editor(a.id))
@@ -180,4 +204,52 @@ it('preloads live projects without input, switches in one document, and opens a 
   await page.waitForURL(`${a.url}/**`)
   await page.getByText(a.reply, { exact: true }).waitFor()
   expect(await page.locator(resident).count()).toBe(0)
+})
+
+it('keeps one ready window and yields its parked stream before a native tab at capacity', async ({
+  onTestFinished,
+}) => {
+  const [a, b] = await projects(onTestFinished)
+  const page = await newPage({ viewport: { width: 1280, height: 900 } })
+  const browser = page.context()
+  const ready = 'iframe[data-resident-project][data-resident-ready]'
+  const aUrl = `${a.url}/?conversation=${a.id}`
+  const bUrl = `${b.url}/?conversation=${b.id}`
+  await page.goto(aUrl)
+  await page.locator(ready).waitFor({ state: 'attached' })
+  const extra = await browser.newPage()
+  await extra.goto(bUrl)
+  await extra
+    .getByText('Projects are kept ready in another window.', { exact: false })
+    .last()
+    .waitFor()
+  expect(await extra.locator(ready).count()).toBe(0)
+  await extra.getByText(b.reply, { exact: true }).waitFor()
+  const ordinary = [extra]
+  for (let i = 0; i < 2; i++) {
+    const tab = await browser.newPage()
+    await tab.goto(`${bUrl}&projectStandalone=`)
+    await tab.getByText(b.reply, { exact: true }).waitFor()
+    ordinary.push(tab)
+  }
+  expect(await page.locator(ready).count()).toBe(1)
+  const last = await browser.newPage()
+  await last.goto(`${bUrl}&projectStandalone=`)
+  await last.getByText(b.reply, { exact: true }).waitFor()
+  await page
+    .getByText('Beta is open in several tabs and will switch normally.', { exact: true })
+    .last()
+    .waitFor()
+  expect(await page.locator(ready).count()).toBe(0)
+  ordinary.push(last)
+  expect(
+    await Promise.all(
+      ordinary.map((tab) => tab.evaluate(async () => (await fetch('/api/models')).status)),
+    ),
+  ).toEqual([200, 200, 200, 200])
+
+  await last.close()
+  await page.locator(ready).waitFor({ state: 'attached' })
+  await page.close()
+  await extra.locator(ready).waitFor({ state: 'attached' })
 })
