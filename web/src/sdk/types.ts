@@ -239,11 +239,11 @@ export interface CommandContribution {
   /** Palette group; defaults to the extension name. */
   group?: string
   /**
-   * Fire a plain-key shortcut (`escape`, `shift+tab`) even while the user types in the composer (not in other inputs),
-   * though not while a dialog is open.
+   * Allow plain keys (`escape`, `shift+tab`) in conversation composers or make the composer an exception to `outsideInputs`.
+   * Does not override popup or dialog focus.
    */
   whileTyping?: boolean
-  /** Leave shortcuts, including modified chords, to editable fields and focused popup content. */
+  /** Leave shortcuts, including modified chords, to editable fields (except composers with `whileTyping`) and focused popup content. */
   outsideInputs?: boolean
   /** Hide the command when this returns false. */
   when?(context: UltimateContext): boolean

@@ -132,7 +132,7 @@ it("runs the user's shortcuts as soon as they change, and never a key a recorder
   expect(ran.map((entry) => entry.id)).toEqual(['palette'])
 })
 
-it('matches Option-produced digit symbols but outsideInputs leaves editors and popups alone, preserving layer and recorder priority', async ({
+it('lets project jumps take Option digits in composers but not in other editors or popups', async ({
   onTestFinished,
 }) => {
   await registry.setLoaders({
@@ -146,6 +146,7 @@ it('matches Option-produced digit symbols but outsideInputs leaves editors and p
     }),
   })
   onTestFinished(installShortcuts())
+  onTestFinished(() => setShortcuts({}))
   const [open, setOpen] = createSignal(false)
   const page = renderSolid(() => (
     <>
@@ -155,8 +156,12 @@ it('matches Option-produced digit symbols but outsideInputs leaves editors and p
         <option>One</option>
       </select>
       <div contenteditable aria-label="Editor" />
+      <textarea aria-label="Notes" />
       <div data-composer-target="conversation">
         <textarea aria-label="Composer" />
+      </div>
+      <div data-composer-target="draft">
+        <textarea aria-label="Draft composer" />
       </div>
       <Dialog open={!open()} modal={false}>
         <DialogContent>
@@ -164,6 +169,9 @@ it('matches Option-produced digit symbols but outsideInputs leaves editors and p
           <button type="button" data-popup-action>
             Popup item
           </button>
+          <div data-composer-target="scope">
+            <textarea aria-label="Popup composer" />
+          </div>
         </DialogContent>
       </Dialog>
       <Dialog open={open()}>
@@ -179,14 +187,14 @@ it('matches Option-produced digit symbols but outsideInputs leaves editors and p
   ))
   const at = (selector: string) => page.querySelector<HTMLElement>(selector)!
   Object.defineProperty(at('[contenteditable]'), 'isContentEditable', { value: true })
-  const press = (target: HTMLElement, digit = 1) => {
+  const press = (target: HTMLElement, digit = 1, ctrlKey = false) => {
     target.focus()
     expect(document.activeElement).toBe(target)
     const event = new KeyboardEvent('keydown', {
-      key: digit === 1 ? '¡' : '™',
+      key: ctrlKey ? String(digit) : digit === 1 ? '¡' : '™',
       code: `Digit${digit}`,
       altKey: true,
-      ctrlKey: false,
+      ctrlKey,
       metaKey: false,
       shiftKey: false,
       bubbles: true,
@@ -196,17 +204,20 @@ it('matches Option-produced digit symbols but outsideInputs leaves editors and p
     return event.defaultPrevented
   }
   expect(press(at('button'))).toBe(true)
+  expect(press(at('[aria-label="Composer"]'))).toBe(true)
+  expect(press(at('[aria-label="Draft composer"]'))).toBe(true)
   for (const selector of [
     'input',
     'select',
     '[contenteditable]',
-    'textarea',
+    '[aria-label="Notes"]',
     '[data-popup-action]',
+    '[aria-label="Popup composer"]',
   ])
     expect(press(at(selector))).toBe(false)
   expect(press(at('input'), 2)).toBe(true)
   await settle()
-  expect(ran.map((entry) => entry.id)).toEqual(['jump', 'modified'])
+  expect(ran.map((entry) => entry.id)).toEqual(['jump', 'jump', 'jump', 'modified'])
 
   setOpen(true)
   flush()
@@ -232,6 +243,10 @@ it('matches Option-produced digit symbols but outsideInputs leaves editors and p
   await settle()
 
   expect(press(at('[aria-label="Recorder"]'), 2)).toBe(true)
+  setShortcuts({ jump: 'ctrl+alt+1' })
+  expect(press(at('[aria-label="Composer"]'))).toBe(false)
+  expect(press(at('[aria-label="Composer"]'), 1, true)).toBe(true)
+  expect(press(at('input'), 1, true)).toBe(false)
   await settle()
-  expect(ran.map((entry) => entry.id)).toEqual(['jump', 'modified'])
+  expect(ran.map((entry) => entry.id)).toEqual(['jump', 'jump', 'jump', 'modified', 'jump'])
 })
