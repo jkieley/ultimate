@@ -15,8 +15,6 @@ struct ChromeTests {
             let url = try origin.inboxURL(key: "message:42")
             precondition(url.absoluteString == "\(expectedOrigin)/?inbox=message:42")
         }
-        precondition(ChromeOrigin("http://ultimate.localhost:4747/", port: port)?.isUltimateHost == true)
-        precondition(ChromeOrigin("http://127.0.0.1:4747/", port: port)?.isUltimateHost == false)
         precondition(ChromeOrigin("http://ultimate.localhost/", port: 80)?.url.absoluteString == "http://ultimate.localhost")
         precondition(ChromeOrigin("http://ultimate.localhost:80/", port: 80)?.url.absoluteString == "http://ultimate.localhost")
         precondition(ChromeOrigin("https://ultimate.localhost/", port: 443) == nil)
@@ -46,7 +44,65 @@ struct ChromeTests {
         precondition(parsed?.fragment == nil && parsed?.path == "/")
         precondition(parsed?.percentEncodedQuery?.contains("%2B") == true)
         precondition(parsed?.percentEncodedQuery?.contains("+") == false)
+
+        try selection()
         print("Chrome origin and Inbox URL tests passed")
+    }
+
+    private static func selection() throws {
+        let port = 4747
+        let origin = try expectOrigin("http://ultimate.localhost:4747/?conversation=5", port: port)
+        let tab = ChromeCandidate(
+            pid: 100, windowID: "w1", tabID: "t1", url: "http://ultimate.localhost:4747/?conversation=5",
+            origin: origin
+        )
+        let single = try ChromeTargets.window(project: "my-app", port: port, [tab])
+        precondition(single == tab)
+        do {
+            _ = try ChromeTargets.window(project: "my-app", port: port, [])
+            preconditionFailure("A missing Chrome window was accepted")
+        } catch {
+            guard case ChromeError.noWindow(let project, let failedPort) = error else {
+                preconditionFailure("Unexpected error \(error)")
+            }
+            precondition(project == "my-app" && failedPort == port)
+            let message = (error as? LocalizedError)?.errorDescription ?? ""
+            precondition(message.contains("my-app") && message.contains("http://ultimate.localhost:4747"))
+            precondition(message.contains("then try again"))
+        }
+        let otherInstance = ChromeCandidate(
+            pid: 200, windowID: "w2", tabID: "t2", url: "http://127.0.0.1:4747/",
+            origin: try expectOrigin("http://127.0.0.1:4747/", port: port)
+        )
+        do {
+            _ = try ChromeTargets.window(project: "my-app", port: port, [tab, otherInstance])
+            preconditionFailure("Ambiguous Chrome windows were accepted")
+        } catch {
+            guard case ChromeError.multipleWindows(let project, let failedPort, let count) = error else {
+                preconditionFailure("Unexpected error \(error)")
+            }
+            precondition(project == "my-app" && failedPort == port && count == 2)
+            let message = (error as? LocalizedError)?.errorDescription ?? ""
+            precondition(message.contains("2") && message.contains("my-app") && message.contains("port 4747"))
+            precondition(message.contains("Close the extra ones"))
+        }
+
+        let shim = ChromeShim(pid: 300, origin: origin)
+        let none = try ChromeTargets.shim(project: "my-app", [])
+        precondition(none == nil)
+        let only = try ChromeTargets.shim(project: "my-app", [shim])
+        precondition(only == shim)
+        do {
+            _ = try ChromeTargets.shim(project: "my-app", [shim, ChromeShim(pid: 301, origin: origin)])
+            preconditionFailure("Ambiguous installed Chrome apps were accepted")
+        } catch {
+            guard case ChromeError.multipleApps(let project) = error else {
+                preconditionFailure("Unexpected error \(error)")
+            }
+            precondition(project == "my-app")
+            let message = (error as? LocalizedError)?.errorDescription ?? ""
+            precondition(message.contains("my-app") && message.contains("Quit the extra one"))
+        }
     }
 
     private static func expectOrigin(_ page: String, port: Int) throws -> ChromeOrigin {

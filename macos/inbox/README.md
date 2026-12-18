@@ -37,13 +37,15 @@ run at login.
   Settings → Notifications → Ultimate Inbox controls banners, sounds and whether Inbox titles appear in previews. For a
   notification-free launch, use `open -n -a "$build_dir/Ultimate Inbox.app" --args --no-notifications`.
 - Clicking a message or its notification jumps to the item itself. If its installed Chrome app is running, Ultimate Inbox
-  activates that project's app and hands the link to its focused window. Otherwise it uses macOS Automation to select
-  the exact project tab or Chrome `--app` window and bring it forward. This works with the same port on
-  `ultimate.localhost`, `127.0.0.1` and `localhost`, and keeps the matching tab's current origin.
+  activates that project's app and hands the link to its focused window. Otherwise it uses macOS Automation to find the
+  single existing Chrome window or tab for the project — a regular tab or a Chrome `--app` window — brings that window
+  forward and navigates only that tab. This works with the same port on `ultimate.localhost`, `127.0.0.1`, `localhost`
+  and `[::1]`, and keeps the matching tab's current origin.
 - On the first jump that needs Chrome Automation, allow **Ultimate Inbox** to control **Google Chrome**. If you previously
   denied it, use System Settings → Privacy & Security → Automation. A denied or unsuccessful attempt shows an error rather
-  than opening a duplicate window. If no matching window is running, the companion opens the link in Chrome, not the
-  default browser. If the item was answered or dismissed in the meantime, refresh the menu rather than reopening it.
+  than opening a duplicate window. If no Chrome window or installed app is open for the project, or more than one window,
+  tab or installed app matches it, the companion shows an error naming the project's URL to open instead of starting a new
+  window or tab. If the item was answered or dismissed in the meantime, refresh the menu rather than reopening it.
 
 The companion reads project and supervisor metadata under `~/.ultimate/projects` and calls the Inbox over loopback;
 it doesn't read databases, browser history or credentials. It doesn't discover tailnet projects, servers started with
