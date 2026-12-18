@@ -24,13 +24,7 @@ import {
 import { DEFAULT_FAMILY, RECOMMENDED_MODELS } from '../../lib/families.shared.ts'
 import { nextTurn } from '../../lib/timers.shared.ts'
 import { SetDefaultAction } from '../models/refs.ts'
-import {
-  modelDialogs,
-  refreshFamilies,
-  runsOn,
-  useFamilies,
-  usePicks,
-} from '../models/ui.solid.tsx'
+import { modelDialogs, runsOn, useFamilyRead, usePicks } from '../models/ui.solid.tsx'
 import { FirstRunDoneAction } from './refs.ts'
 import { modelTitle } from './model-title.web.ts'
 
@@ -51,7 +45,7 @@ export function FirstRun(props: {
   const conversationId = useConversationId()
   const agent = useAgent()
   const commands = useCommands()
-  const families = useFamilies()
+  const { data: families, refetch: refreshFamilies } = useFamilyRead()
   const named = (name: string | undefined) =>
     models()?.models.find((m) => `${m.provider}/${m.id}` === name)
   const own = () => {

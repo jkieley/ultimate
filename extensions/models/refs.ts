@@ -61,8 +61,9 @@ export const LoginChanged = defineEvent<{ provider: string }>('models.login-chan
  * every family on one model).
  */
 export const FamilyDoc = docRef<{ name: string | null }>('models.family')
-/** `{ family }` → null: record the family the calling conversation now runs as (null: none, a model picked by id). */
-export const SetFamilyAction = actionRef<{ family: string | null }, null>('models', 'setFamily')
+
+/** The fields Settings can edit for a family. */
+export type FamilySettings = Pick<FamilyView, 'model' | 'thinking' | 'color' | 'fast'>
 
 /** One model family as the Agents panel shows it. */
 export type FamilyView = {
@@ -76,8 +77,10 @@ export type FamilyView = {
   follows?: string
   followsThinking?: ModelThinkingLevel
   builtin: boolean
-  /** A value from the project's settings is in effect for it: one the person's own families for the project don't set. */
-  project?: true
+  /** The family outside this project, or null when it exists only in project settings. */
+  global: FamilySettings | null
+  /** The fields that trusted project settings replace in this project. */
+  overrides: (keyof FamilySettings)[]
 }
 
 /** Something that calls a model: an agent definition (`agent/<name>`) or a feature (`summaries`, `preview`). */
@@ -102,10 +105,9 @@ export type FamiliesView = {
   /** In display order: built-ins, then the user's. */
   families: FamilyView[]
   users: FamilyUser[]
-  /** The saved feature assignments; the project's team settings may add more. */
+  /** Personal assignments before project overrides. */
   assign: Record<string, string>
-  /** Whose families these are: this project's own, the first saved ones (`recent`), or the built-in ones. */
-  from: 'project' | 'recent' | 'builtin'
+  pi: { model?: string; thinking?: ModelThinkingLevel }
   /** Settings problems: a `modelFamilies` layer that fails to parse counts as empty. */
   errors: string[]
 }
@@ -113,17 +115,14 @@ export type FamiliesView = {
 /** No arguments → the families and who runs on which. */
 export const FamiliesAction = actionRef<null, FamiliesView>('models', 'families')
 
-export type SaveFamilies = {
-  families: Record<string, Pick<FamilyView, 'model' | 'thinking' | 'color' | 'fast'>>
-  /** Which family each feature (`summaries`, `preview`) runs on; agents keep theirs in their definitions. */
-  assign: Record<string, string>
-  /** Features whose user-settings pin (`summaryModel`, `instance.model`) a family replaces. */
-  unpin: string[]
-}
-/**
- * Save this project's families; the first save is also the start for projects without their own. Conversations
- * started after it use them; open ones keep their model.
- */
+export type SaveFamilies =
+  | {
+      family: string
+      before: Partial<FamilySettings> | null
+      after: Partial<FamilySettings> | null
+    }
+  | { feature: 'summaries' | 'preview'; before: string | null; pin: string | null; after: string }
+/** Save only changed fields of one personal family or one feature's assignment. Conflicting changes are refused. */
 export const SaveFamiliesAction = actionRef<SaveFamilies, null>('models', 'saveFamilies')
 
 /**

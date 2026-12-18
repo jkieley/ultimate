@@ -138,8 +138,9 @@ it('sets Fast for the shown model from the model popover as the agent', async ()
 })
 
 it('saves Fast with the family draft, without changing the model for everyone', async () => {
-  const family = { name: 'review', model: 'openai-codex/gpt-test', color: 'violet', builtin: true }
-  const view = { families: [family], assign: {}, users: [], errors: [], from: 'builtin' as const }
+  const global = { model: 'openai-codex/gpt-test', color: 'violet' }
+  const family = { ...global, name: 'review', builtin: true, global, overrides: ['model' as const] }
+  const view = { families: [family], assign: {}, users: [], errors: [], pi: {} }
   const page = renderSolid(() => (
     <FamilyPopover family={family} view={view}>
       Review
@@ -150,6 +151,8 @@ it('saves Fast with the family draft, without changing the model for everyone', 
     (await agent.act({ steps: [{ ref: 'Edit review model family', action: 'press' }] })).ok,
   ).toBe(true)
   await settle()
+  expect(page.textContent).toContain('Everywhere on this machine')
+  expect(page.textContent).toContain('This project overrides: model.')
   page.querySelector<HTMLButtonElement>('[aria-label="Fast mode for this family"]')!.click()
   flush()
   expect(harness.requests.every((request) => request.name === 'status')).toBe(true)
@@ -159,9 +162,9 @@ it('saves Fast with the family draft, without changing the model for everyone', 
     name: 'saveFamilies',
     source: 'person',
     body: {
-      families: { review: { model: family.model, color: family.color, fast: true } },
-      assign: {},
-      unpin: [],
+      family: 'review',
+      before: global,
+      after: { ...global, fast: true },
     },
   })
 })

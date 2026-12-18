@@ -10,7 +10,7 @@ import { expect, it, vi } from 'vitest'
 import type { ActionContext } from '../../../server/actions.ts'
 import fastExtension, { actions, fastModels, fastStream } from '../server.ts'
 import { Metadata } from '../../../server/metadata.ts'
-import { writeFamilies } from '../../../lib/families-settings.ts'
+import { updateSettings, userSettingsPath } from '../../../lib/settings.ts'
 import { Family } from '../../../shared/model-family.ts'
 import { Profile } from '../../subagents/api.ts'
 import { context as hookContext } from '../../../server/harness.ts'
@@ -227,7 +227,9 @@ it('applies definition and family Fast opt-ins independently on OpenAI requests'
   expect(sessions.has('s1')).toBe(false)
 
   // Same model, different recorded families. Only review opts in.
-  await writeFamilies(userHome, repo, { families: { review: { fast: true } } })
+  await updateSettings(userSettingsPath(userHome), (settings) => {
+    settings.modelFamilies = { families: { review: { fast: true } } }
+  })
   for (const id of [1, 2]) {
     await request(id)
     await stream(model('gpt-6.1-sol'), context, { sessionId: `s${id}` }).result()

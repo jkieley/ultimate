@@ -12,7 +12,7 @@ import { isIconName, isMarkTint, markTints } from './marks.shared.ts'
 import type { MarkTint } from './marks.shared.ts'
 import { DEFAULT_FAMILY, definitionRuns, isFamilyName, refName, refOf } from './families.shared.ts'
 import type { Families } from './families.shared.ts'
-import { familiesPath, readFamilies } from './families-settings.ts'
+import { readFamilies } from './families-settings.ts'
 import { projectDecision, readDecision, useProjectSetup } from './project-setup.ts'
 import { discoverExtensions } from './discovery.ts'
 import { ignoring, isMissing } from './errors.shared.ts'
@@ -466,7 +466,6 @@ export async function discoveryPaths(ultimateRoot: string, projectRoot: string, 
     join(userHome, '.ultimate/settings.json'),
     join(projectRoot, '.ultimate/settings.json'),
     join(userHome, '.ultimate/trust.json'),
-    familiesPath(userHome),
   ]
 }
 
