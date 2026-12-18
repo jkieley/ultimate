@@ -1,0 +1,62 @@
+import { equivalentLocalHost } from './links.web.ts'
+import type { Page } from './links.web.ts'
+import type { RunningProject } from './refs.ts'
+
+function registeredPort(url: unknown) {
+  const port = typeof url === 'string' && /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/.exec(url)?.[1]
+  return port && Number(port) <= 65_535 ? port : undefined
+}
+
+export function residentOrigin(project: RunningProject, page: Page): string | undefined {
+  if (
+    project.machine !== undefined ||
+    project.offline ||
+    page.protocol !== 'http:' ||
+    !equivalentLocalHost(page.hostname)
+  )
+    return undefined
+  const port = registeredPort(project.url)
+  if (!port) return undefined
+  const url = URL.parse(`http://${page.hostname}:${port}`)
+  return url?.hostname === page.hostname ? url.origin : undefined
+}
+
+export type ProjectFrameMessage =
+  | { projectView: 'ready' }
+  | { projectView: 'active'; active: boolean }
+  | { projectView: 'switch'; url: string }
+  | { projectView: 'title'; title: string }
+
+const switchOrigin = (url: string) =>
+  /^https?:\/\/[^/?#@\\\s\p{Cc}]+$/u.test(url) && URL.canParse(url)
+
+export function projectFrameMessage(value: unknown): ProjectFrameMessage | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const keys = Object.keys(value)
+  if (!keys.includes('projectView')) return undefined
+  const { projectView, active, url, title } = value as Record<string, unknown>
+  if (projectView === 'ready' && keys.length === 1) return { projectView }
+  if (keys.length !== 2) return undefined
+  if (projectView === 'active' && keys.includes('active') && typeof active === 'boolean')
+    return { projectView, active }
+  if (
+    projectView === 'switch' &&
+    keys.includes('url') &&
+    typeof url === 'string' &&
+    switchOrigin(url)
+  )
+    return { projectView, url }
+  if (
+    projectView === 'title' &&
+    keys.includes('title') &&
+    typeof title === 'string' &&
+    title.length > 0 &&
+    title.length <= 512
+  )
+    return { projectView, title }
+  return undefined
+}
+
+export function projectFramePath(path: string): string | undefined {
+  return /^\/(?:[?#]|$)/.test(path) && !/[\p{Cc}\\]/u.test(path) ? path : undefined
+}
