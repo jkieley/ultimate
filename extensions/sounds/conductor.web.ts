@@ -14,6 +14,8 @@ export type Stage = {
 
 let stage: Stage = { blocked: false }
 let band: Band | undefined
+let generation = 0
+let stopWaiting: Cancel | undefined
 let cancels: Cancel[] = []
 const listeners = new Set<() => void>()
 
@@ -27,22 +29,24 @@ export const subscribe = (listener: () => void) => {
 }
 export const current = () => stage
 
-async function resumeAudioAfterGesture() {
-  const { unlock, running } = await engine()
-  await unlock()
-  if (running()) set({ blocked: false })
-}
-function waitForGesture() {
-  const once = () => {
+function waitForGesture(resume: () => Promise<void>) {
+  const stop = () => {
     for (const type of ['pointerdown', 'keydown'] as const) removeEventListener(type, once, true)
-    resumeAudioAfterGesture().catch((error: unknown) => console.warn('Audio start failed', error))
+  }
+  const once = () => {
+    stop()
+    resume().catch((error: unknown) => console.warn('Audio start failed', error))
   }
   for (const type of ['pointerdown', 'keydown'] as const)
     addEventListener(type, once, { capture: true })
+  return stop
 }
 
 export async function conduct(variant: Variant | undefined) {
   if (variant === stage.variant) return
+  const request = ++generation
+  stopWaiting?.()
+  stopWaiting = undefined
   band?.dispose()
   band = undefined
   if (!variant) {
@@ -53,15 +57,17 @@ export async function conduct(variant: Variant | undefined) {
   set({ variant })
   const tone = await engine()
 
-  const variantSuperseded = stage.variant !== variant
-  if (variantSuperseded) return
+  if (request !== generation) return
 
   const browserNeedsAudioGesture = !navigator.userActivation.hasBeenActive
   if (browserNeedsAudioGesture) {
     set({ blocked: true })
-    waitForGesture()
+    stopWaiting = waitForGesture(async () => {
+      await tone.unlock()
+      if (request === generation && tone.running()) set({ blocked: false })
+    })
   } else await tone.unlock()
-  band = tone.band(variant)
+  if (request === generation) band = tone.band(variant)
 }
 
 export const hit = (happening: Happening) => {

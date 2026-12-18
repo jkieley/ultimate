@@ -16,7 +16,12 @@ export function setVolume(nextGain01: number) {
     .catch((error: unknown) => console.warn('Volume failed', error))
 }
 
-export const play = async (sound: Sound) => (await engine()).play(sound)
+export const play = async (sound: Sound, active?: () => boolean) =>
+  (await engine()).play(sound, active)
 
-export const say = async (sound: Sound, text: string, pcm?: ArrayBuffer) =>
-  (await engine()).say(sound, text, pcm)
+export const say = async (
+  sound: Sound,
+  text: string,
+  pcm: ArrayBuffer | undefined,
+  active: () => boolean,
+) => (await engine()).say(sound, text, pcm, active)

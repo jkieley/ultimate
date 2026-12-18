@@ -106,20 +106,29 @@ function strike(tune: Sound, time: number) {
     kalimba.triggerAttackRelease(notes.map(hz), 0.12, time + start, velocity)
 }
 
-export async function play(sound: Sound) {
+export async function play(sound: Sound, active = () => true) {
+  if (!active()) return
   await unlock()
-  strike(sound, Tone.now() + 0.03)
+  if (active()) strike(sound, Tone.now() + 0.03)
 }
 
 const voiceLeadInSeconds = 0.45
 
-export async function say(sound: Sound, text: string, mono24kHzPcm16: ArrayBuffer | undefined) {
+export async function say(
+  sound: Sound,
+  text: string,
+  mono24kHzPcm16: ArrayBuffer | undefined,
+  active = () => true,
+) {
+  if (!active()) return
   await unlock()
+  if (!active()) return
   const now = Tone.now() + 0.03
   strike(sound, now)
   if (!mono24kHzPcm16) {
     await pace(voiceLeadInSeconds * 1000)
-    return speakSystem(text)
+    if (active()) await speakSystem(text)
+    return
   }
   const samples = new Int16Array(mono24kHzPcm16)
   const buffer = Tone.getContext().createBuffer(1, samples.length, 24000)

@@ -8,7 +8,8 @@ const harness = vi.hoisted(() => {
   const endpoint = 'https://push.example.test/device'
   const unsubscribe = vi.fn<() => Promise<boolean>>(async () => true)
   const subscription = { endpoint, unsubscribe, toJSON: () => ({ endpoint }) }
-  const pushManager = { getSubscription: async () => subscription }
+  const restored = Promise.withResolvers<typeof subscription>()
+  const pushManager = { getSubscription: () => restored.promise }
   class Registration {
     get pushManager() {
       return pushManager
@@ -17,14 +18,17 @@ const harness = vi.hoisted(() => {
       return []
     }
   }
+  const register = vi.fn<(path: string) => Promise<Registration>>(async () => new Registration())
   vi.stubGlobal('ServiceWorkerRegistration', Registration)
   vi.stubGlobal('Notification', { permission: 'granted' })
   Object.defineProperty(navigator, 'serviceWorker', {
     configurable: true,
-    value: Object.assign(new EventTarget(), { register: async () => new Registration() }),
+    value: Object.assign(new EventTarget(), { register }),
   })
   return {
     endpoint,
+    register,
+    restore: () => restored.resolve(subscription),
     unsubscribe,
     sources: [] as FakeSource[],
     actions: [] as { name: string; args: unknown; source: string | null }[],
@@ -65,6 +69,8 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
 })
 
 import { store } from '../../../../web/src/sdk/client.ts'
+import { events } from '../../../../web/src/sdk/events.ts'
+import { setPageActive } from '../../../../web/src/sdk/page.ts'
 import { Bell, Pusher } from '../../notifications.solid.tsx'
 
 const agent = createAgent()
@@ -80,9 +86,28 @@ async function act(step: Parameters<typeof agent.act>[0]['steps'][number]) {
   return result
 }
 
-it('lets an agent open notifications and unsubscribe this device', async ({ onTestFinished }) => {
-  const { endpoint, unsubscribe } = harness
+it('starts push on activation, reports only visible presence, and lets an agent unsubscribe', async ({
+  onTestFinished,
+}) => {
+  const { endpoint, register, unsubscribe, actions } = harness
+  const open = vi.fn<(data: unknown) => void>()
+  onTestFinished(events.on('inbox:open', open))
+  const notificationClick = () =>
+    navigator.serviceWorker.dispatchEvent(
+      new MessageEvent('message', { data: { type: 'ultimate:open', url: '/?inbox=7' } }),
+    )
+  const showProject = async (active: boolean) => {
+    setPageActive(active)
+    flush()
+    await vi.advanceTimersByTimeAsync(10)
+  }
+  const presence = () => actions.filter(({ name }) => name === 'present').map(({ args }) => args)
   vi.useFakeTimers()
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  setPageActive(false)
   store.start()
   harness.sources[0].open()
   const container = renderSolid(() => (
@@ -92,7 +117,35 @@ it('lets an agent open notifications and unsubscribe this device', async ({ onTe
     </>
   ))
   await vi.advanceTimersByTimeAsync(10)
-  flush()
+  notificationClick()
+  expect(register).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+  expect(actions).toEqual([])
+
+  await showProject(true)
+  await showProject(false)
+  harness.restore()
+  await vi.advanceTimersByTimeAsync(10)
+  expect(actions).toEqual([])
+
+  await showProject(true)
+  expect(presence()).toEqual([{ endpoint, visible: true }])
+  notificationClick()
+  expect(open).toHaveBeenCalledExactlyOnceWith({ key: '7' })
+
+  await showProject(false)
+  await vi.advanceTimersByTimeAsync(20_000)
+  notificationClick()
+  expect(open).toHaveBeenCalledOnce()
+  expect(presence()).toEqual([
+    { endpoint, visible: true },
+    { endpoint, visible: false },
+  ])
+
+  await showProject(true)
+  expect(register).toHaveBeenCalledExactlyOnceWith('/sw.js')
+  expect(actions.filter(({ name }) => name === 'subscribe')).toHaveLength(1)
+  expect(presence().at(-1)).toEqual({ endpoint, visible: true })
 
   expect(container.querySelector('button[aria-label="Notifications"]')?.textContent).toBe('notify')
   const trigger = agent.snapshot().find((entry) => entry.label === 'Notifications')

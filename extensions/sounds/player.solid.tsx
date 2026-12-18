@@ -13,6 +13,7 @@ import {
   useEnabled,
   useEvents,
   useExtensionUiState,
+  usePageActive,
   usePageVisible,
 } from '@/sdk/solid'
 import { Committed } from '../coding-tools/refs.ts'
@@ -39,10 +40,11 @@ const eventClaimKey = 'ultimate.sounds.played'
 const reconnectCatchUpMs = 3000
 const LiveToolsDoc = docRef<LiveState>('pi.live')
 
-async function claimPlayableCues(cues: readonly Cue[]) {
+async function claimPlayableCues(cues: readonly Cue[], active: Accessor<boolean>) {
   const tabCannotPlayWithoutGesture = !navigator.userActivation.hasBeenActive
   if (tabCannotPlayWithoutGesture) return []
   return navigator.locks.request(eventClaimKey, () => {
+    if (!active()) return []
     const played: string[] = JSON.parse(localStorage.getItem(eventClaimKey) ?? '[]')
     const fresh = cues.filter((cue) => !played.includes(cue.key))
     localStorage.setItem(
@@ -53,26 +55,32 @@ async function claimPlayableCues(cues: readonly Cue[]) {
   })
 }
 
-async function sayLine(line: Line, voice: ServerVoice | undefined) {
-  if (!line.text) return tones.play(line.sound)
+async function sayLine(line: Line, voice: ServerVoice | undefined, active: Accessor<boolean>) {
+  if (!active()) return
+  if (!line.text) return tones.play(line.sound, active)
   const { audio } = await api
     .action(SayAction, { text: line.text, ...(voice ? { voice } : {}) })
     .catch((error: unknown) => {
       console.warn('Narrator voice failed', error)
       return { audio: null }
     })
+  if (!active()) return
   const pcm = audio ? Uint8Array.from(atob(audio), (c) => c.charCodeAt(0)).buffer : undefined
-  await tones.say(line.sound, line.text, pcm)
+  await tones.say(line.sound, line.text, pcm, active)
 }
 
-function resumeSwitchedNarrator() {
+function resumeSwitchedNarrator(active: Accessor<boolean>) {
   const readAloudOn = useEnabled('read-aloud')
-  const narrate = speaker(
-    (line) => sayLine(line, readAloudOn() ? speech.serverVoice() : undefined),
-    sessionStorage,
-  )
-  narrate.resume(Boolean(switched))
-  return narrate.add
+  let narrate: ReturnType<typeof speaker> | undefined
+  createEffect(active, (shown) => {
+    if (!shown || narrate) return
+    narrate = speaker(
+      (line) => sayLine(line, readAloudOn() ? speech.serverVoice() : undefined, active),
+      sessionStorage,
+    )
+    narrate.resume(Boolean(switched))
+  })
+  return (cues: readonly Cue[]) => narrate?.add(cues)
 }
 
 function rowOf(row: OverviewRow | undefined): OverviewRow | undefined {
@@ -98,13 +106,14 @@ function catchingUpFor(narrateWhileHidden: Accessor<boolean>) {
 }
 
 export function Player() {
+  const active = usePageActive()
   const [muted] = useExtensionUiState('muted', false)
   const [off] = useExtensionUiState<Sound[]>('off', [])
   const [volume] = useExtensionUiState('volume', 0.8)
   const [stored] = useExtensionUiState('agents', 'off')
   const [narrating] = useExtensionUiState('narrator', false)
   const [branches] = useExtensionUiState('narrateBranches', false)
-  const band = createMemo(() => (muted() ? undefined : variantOf(stored())?.id))
+  const band = createMemo(() => (!active() || muted() ? undefined : variantOf(stored())?.id))
 
   const overview = useDocOf(() => ROOT, OverviewDoc)
   const log = useDocOf(() => ROOT, MessagesDoc)
@@ -113,10 +122,10 @@ export function Player() {
   const branched = useEvents({ events: [Branched], limit: 20 })
   const conversations = useConversations()
   const hear = listener()
-  const narrate = resumeSwitchedNarrator()
+  const narrate = resumeSwitchedNarrator(active)
   const catchingUp = catchingUpFor(narrating)
 
-  createEffect(() => (muted() ? 0 : volume()), tones.setVolume)
+  createEffect(() => (!active() || muted() ? 0 : volume()), tones.setVolume)
   createEffect(band, (variant) => {
     conductor
       .conduct(variant)
@@ -147,7 +156,7 @@ export function Player() {
           title: (id: number) => spoken(titles.get(id)),
         },
         catchingUp: catchingUp(),
-        muted: muted(),
+        muted: !active() || muted(),
         off: off(),
         narrating: narrating(),
         branches: branches(),
@@ -162,10 +171,14 @@ export function Player() {
           (cue.sound !== 'started' || (heard.narrating && heard.branches)),
       )
       if (!due.length) return
-      claimPlayableCues(due)
+      claimPlayableCues(due, active)
         .then(async (mine) => {
+          if (!active()) return
           if (heard.narrating) return narrate(mine)
-          for (const cue of mine) await tones.play(cue.sound)
+          for (const cue of mine) {
+            if (!active()) break
+            await tones.play(cue.sound, active)
+          }
         })
         .catch((error: unknown) => console.warn('Sound failed', error))
     },

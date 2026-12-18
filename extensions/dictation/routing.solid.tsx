@@ -1,4 +1,4 @@
-import { createEffect, createRoot, createSignal, onSettled } from 'solid-js'
+import { createEffect, createRoot, createSignal } from 'solid-js'
 import {
   api,
   formatKeys,
@@ -6,6 +6,7 @@ import {
   registerShortcut,
   ROOT,
   useAction,
+  usePageActive,
   useSystem,
 } from '@/sdk/solid'
 import { inProcess } from '../../lib/errors.shared.ts'
@@ -96,6 +97,7 @@ function route() {
 }
 
 export function DictationShortcuts() {
+  const active = usePageActive()
   let owner: Take | undefined
   const talk = createTalk({
     tap: () => talkMode() === 'tap',
@@ -119,7 +121,8 @@ export function DictationShortcuts() {
     cancel: async () => owner?.cancel(),
     overCancel: () => false,
   })
-  onSettled(() => {
+  createEffect(active, (shown) => {
+    if (!shown) return undefined
     const unregister = registerShortcut(
       shortcut,
       (event) => {
@@ -144,10 +147,12 @@ export function DictationShortcuts() {
       unregister()
       window.removeEventListener('keyup', releaseKey)
       talk.reset()
+      owner = undefined
+      inProcess('a recording lives and ends with this open page', capture.end())
     }
   })
   createEffect(
-    () => capture.pending(),
+    () => active() && capture.pending(),
     (pending) =>
       pending
         ? holdEscape(() => {
