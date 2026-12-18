@@ -201,7 +201,7 @@ it('shows the conversation’s model id, thinking including off, and the speed i
   const page = renderSolid(() => <ModelControl />)
   await mounted()
   const chip = () => page.querySelector('[aria-label="Model and thinking"]')!
-  expect(chip().textContent).toBe('atlas·off·standard')
+  expect(chip().textContent).toBe('atlas·off·Standard')
 
   const asked: RequestedSpeedInput[] = []
   const [speed, setSpeed] = createSignal<Speed>('fast')
@@ -221,17 +221,17 @@ it('shows the conversation’s model id, thinking including off, and the speed i
     server.of(1)!.send('view', view(1, 'orion', 'high'))
     server.of(1)!.send('doc', { kind: 'models.family', value: { name: 'Review' } })
     await sync()
-    expect(chip().textContent).toBe('orion·high·fast')
+    expect(chip().textContent).toBe('orion·high·Fast')
     expect(chip().getAttribute('title')).toBe(
-      'Review family · faux/orion · thinking high · fast speed',
+      'Review family · faux/orion · thinking high · requested speed Fast',
     )
     expect(asked.at(-1)).toEqual({ model: 'faux/orion', family: 'Review' })
     setSpeed('unknown')
     flush()
-    expect(chip().textContent).toBe('orion·high·speed?')
+    expect(chip().textContent).toBe('orion·high·Unknown')
     setSpeed('ultra-fast')
     flush()
-    expect(chip().textContent).toBe('orion·high·ultra-fast')
+    expect(chip().textContent).toBe('orion·high·Ultra-fast')
   } finally {
     await registry.setLoaders({})
   }
@@ -316,7 +316,7 @@ it('names a model its provider no longer lists and switches to its family’s mo
   await sync()
   const trigger = page.querySelector('[aria-label="Model and thinking"]')!
   expect(trigger.getAttribute('title')).toBe(
-    'No family · faux/renamed-away · thinking high · standard speed',
+    'No family · faux/renamed-away · thinking high · requested speed Standard',
   )
   expect(await act('Model and thinking', 'setOpen', true)).toMatchObject({ ok: true })
   expect(
@@ -356,7 +356,7 @@ it('targets the side chat from thinking controls and the picker, including after
     server.of(side)!.send('doc', { kind: 'models.family', value: null })
     await sync()
     expect(container.querySelector('[aria-label="Model and thinking"]')?.textContent).toBe(
-      'orion·low·standard',
+      'orion·low·Standard',
     )
     expect(await act('Model and thinking', 'setOpen', true)).toMatchObject({ ok: true })
     await expectDistinctAgentNames(agent)

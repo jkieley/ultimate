@@ -53,6 +53,10 @@ Every request to a listed model goes fast: conversations, subagents whose defini
 reviewers), and summaries. The list is read at each request, so a change applies to the next one. Only `openai-codex/`
 and `openai/` models are accepted; any other entry makes the extension ignore the configured list and show a notice.
 
+The composer reads the requested tier, not the tier OpenAI will serve. It combines `status` (including any preview opt-in)
+with `scopedFast`, which takes no arguments and reads the current conversation's model, recorded family and Fast opt-in
+from its family or definition.
+
 The extension registers an overlay on both providers whose stream adds the requested `service_tier` to the Responses
 payload and leaves every other request unchanged. pi-ai's simple stream options drop `serviceTier`, so it is set through
 `onPayload`. The caller's hook runs as usual, but cannot replace the machine-wide Ultra-fast tier on Codex. The ChatGPT
