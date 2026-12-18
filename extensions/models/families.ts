@@ -20,7 +20,7 @@ import type { Families, Feature, FamilySpec, ModelRef } from '../../lib/families
 import { mergeLayers, readFamilyLayers, writeFamilies } from '../../lib/families-settings.ts'
 import { readSettings, updateSettings, userSettingsPath } from '../../lib/settings.ts'
 import type { FamiliesView, FamilyUser, SaveFamilies } from './refs.ts'
-import { Family } from './api.ts'
+import { Family } from '../../shared/model-family.ts'
 
 const featurePinsInSettings: Record<
   Feature,

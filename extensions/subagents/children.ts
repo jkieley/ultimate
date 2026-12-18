@@ -11,7 +11,7 @@ import type {
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { definitionAgent, definitionFamily } from '../../lib/agents.ts'
-import { Family } from '../models/api.ts'
+import { Family } from '../../shared/model-family.ts'
 import type { AgentDefinition } from '../../lib/agents.ts'
 import { ConversationsApi } from '../conversations/api.ts'
 import { Started } from './refs.ts'
@@ -49,9 +49,23 @@ export async function reconfigure(
     ...(own.model ? { model: own.model } : {}),
     ...(own.thinkingLevel ? { thinkingLevel: own.thinkingLevel } : {}),
   }
-  const change = definitionAgent(definition, currentModelSettings, modelRuntime)
-  await configure(tx, id, change)
-  ;(await tx.doc(Family, id)).name = definitionFamily(definition, change)
+  const family = await tx.doc(Family, id)
+  const { model, thinkingLevel, ...profile } = definitionAgent(
+    definition,
+    currentModelSettings,
+    modelRuntime,
+    { thinking: family.thinking },
+  )
+  if (family.pinned || (!family.name && own.model && !definition.model)) {
+    await configure(tx, id, profile)
+  } else {
+    await configure(tx, id, { ...profile, model, thinkingLevel })
+    family.name = definitionFamily(definition, { model })
+    if (family.name) {
+      const thinking = family.thinking ?? definition.thinking
+      if (thinking !== undefined) family.thinking = thinking
+    }
+  }
   ;(await tx.doc(Profile, id)).definition = definition.name
 }
 
@@ -93,8 +107,12 @@ export async function createChild(
     cwd: options.cwd ?? parent.cwd ?? null,
   })
   const family = await tx.doc(Family, child.id)
-  const familyClearedByExplicitModel = options.model ? null : definitionFamily(definition, change)
-  family.name = familyClearedByExplicitModel
+  family.name = options.model ? null : definitionFamily(definition, change)
+  if (options.model) family.pinned = true
+  else delete family.pinned
+  const thinking = options.thinking ?? definition?.thinking
+  if (family.name && thinking !== undefined) family.thinking = thinking
+  else delete family.thinking
   Object.assign(await tx.doc(options.metadata, child.id), {
     ...(options.label === undefined ? {} : { label: options.label }),
     ...(options.title === undefined ? {} : { title: options.title }),

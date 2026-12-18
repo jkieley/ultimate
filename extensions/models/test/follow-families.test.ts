@@ -3,7 +3,7 @@ import { fauxProvider } from '@earendil-works/pi-ai/providers/faux'
 import type { ConversationId } from '@earendil-works/pi-durable'
 import { configure } from '@earendil-works/pi-durable'
 import { expect, it } from 'vitest'
-import { Family } from '../api.ts'
+import { Family } from '../../../shared/model-family.ts'
 import { context } from '../../../server/harness.ts'
 import { fauxServer, post, removeTemp, temp, until } from '../../../test/helpers.ts'
 

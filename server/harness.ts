@@ -11,10 +11,12 @@ import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import type { FauxProviderHandle } from '@earendil-works/pi-ai/providers/faux'
 import { startPiOpenTelemetry } from './pi-opentelemetry.ts'
 import { ModelRuntime, SettingsManager } from '@earendil-works/pi-coding-agent'
-import { AgentDoc, createRegistry, defineDoc, Harness } from '@earendil-works/pi-durable'
+import { createRegistry, defineDoc, Harness } from '@earendil-works/pi-durable'
 import type { JsonValue } from '@earendil-works/chord/json'
 import type { Context } from '@earendil-works/chord/context'
 import { UiState } from '../shared/ui-state.ts'
+import { Family } from '../shared/model-family.ts'
+import { DEFAULT_FAMILY } from '../lib/families.shared.ts'
 import { listModels } from './models.ts'
 import { guardToolArguments, modelTrace } from './tool-arguments.ts'
 import { readFamilies } from '../lib/families-settings.ts'
@@ -379,8 +381,12 @@ export async function prepareHarness(options: HostOptions, holdWebForSwap?: Hold
           },
           context,
         )
-        const currentDefaultRootAgent = await defaultAgentAfterRegistration()
-        const root = await harness.root(context, { agent: { cwd: projectRoot } })
+        const root = await harness.root(context, {
+          agent: { cwd: projectRoot, ...(await defaultAgentAfterRegistration()) },
+          init: async (tx, id) => {
+            ;(await tx.doc(Family, id)).name = DEFAULT_FAMILY
+          },
+        })
         const storedUi = await storage.findDocument(
           {
             kind: UiState.definition.kind,
@@ -395,7 +401,6 @@ export async function prepareHarness(options: HostOptions, holdWebForSwap?: Hold
             await tx.retireDoc(UiStateBeforeLatestHistory, root.id)
             Object.assign(await tx.doc(UiState, root.id), value)
           } else await tx.doc(UiState, root.id)
-          Object.assign(await tx.doc(AgentDoc, root.id), currentDefaultRootAgent)
         }, context)
         migrationSummary = await inspectAndMigrateStoreOnOpen(
           home,

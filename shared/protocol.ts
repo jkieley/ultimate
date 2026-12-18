@@ -29,6 +29,7 @@ export interface SubmitResponse {
 export interface ConfigureRequest {
   model?: ModelRef
   thinkingLevel?: ModelThinkingLevel
+  family?: string
 }
 export type StreamedView = PiWindowInEntryIdOrder
 type NewestFirstEntries = EntryRecord[]

@@ -17,6 +17,7 @@ import {
 } from './helpers.ts'
 import { context } from '../server/harness.ts'
 import { UiState } from '../shared/ui-state.ts'
+import { Family } from '../shared/model-family.ts'
 import { Metadata } from '../server/metadata.ts'
 import type { ServerEvents } from '../shared/protocol.ts'
 import { Logins } from '../extensions/models/server.ts'
@@ -977,6 +978,27 @@ export default host => {
       ]),
     )
     await stream.close()
+  })
+  it('distinguishes a same-model pin from following the default family across a reopen', async () => {
+    const { server, options } = await fixture()
+    const model = (await server.root.agent(context)).model!
+    const selection = (host: typeof server, id = host.root.id) =>
+      host.harness.snapshot(Family, id, context)
+    expect(await selection(server)).toEqual({ name: 'default' })
+    const created = await post(server, '/api/conversations', { title: 'Follower' })
+    expect(await selection(server, created.data.id as ConversationId)).toEqual({ name: 'default' })
+    expect((await post(server, '/api/conversations/1/configure', { model })).status).toBe(200)
+    expect(await selection(server)).toEqual({ name: null, pinned: true })
+    servers.splice(servers.indexOf(server), 1)
+    await server.close()
+    const reopened = await createServer(options)
+    servers.push(reopened)
+    expect(await selection(reopened)).toEqual({ name: null, pinned: true })
+    expect((await reopened.root.agent(context)).model).toEqual(model)
+    expect(
+      (await post(reopened, '/api/conversations/1/configure', { model, family: 'default' })).status,
+    ).toBe(200)
+    expect(await selection(reopened)).toEqual({ name: 'default' })
   })
   it('sends conversations and tasks once whole, then as ops that rebuild what a fresh stream gets', async () => {
     const { server } = await fixture()
