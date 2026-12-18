@@ -46,7 +46,7 @@ struct ChromeTests {
         precondition(parsed?.percentEncodedQuery?.contains("+") == false)
 
         try selection()
-        print("Chrome origin and Inbox URL tests passed")
+        print("Chrome origin, Inbox URL and unique-window selection tests passed")
     }
 
     private static func selection() throws {
@@ -87,22 +87,6 @@ struct ChromeTests {
             precondition(message.contains("Close the extra ones"))
         }
 
-        let shim = ChromeShim(pid: 300, origin: origin)
-        let none = try ChromeTargets.shim(project: "my-app", [])
-        precondition(none == nil)
-        let only = try ChromeTargets.shim(project: "my-app", [shim])
-        precondition(only == shim)
-        do {
-            _ = try ChromeTargets.shim(project: "my-app", [shim, ChromeShim(pid: 301, origin: origin)])
-            preconditionFailure("Ambiguous installed Chrome apps were accepted")
-        } catch {
-            guard case ChromeError.multipleApps(let project) = error else {
-                preconditionFailure("Unexpected error \(error)")
-            }
-            precondition(project == "my-app")
-            let message = (error as? LocalizedError)?.errorDescription ?? ""
-            precondition(message.contains("my-app") && message.contains("Quit the extra one"))
-        }
     }
 
     private static func expectOrigin(_ page: String, port: Int) throws -> ChromeOrigin {

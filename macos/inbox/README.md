@@ -36,16 +36,15 @@ run at login.
   items notify while the companion is running; a title edit or reconnect doesn't notify again for the same item. System
   Settings → Notifications → Ultimate Inbox controls banners, sounds and whether Inbox titles appear in previews. For a
   notification-free launch, use `open -n -a "$build_dir/Ultimate Inbox.app" --args --no-notifications`.
-- Clicking a message or its notification jumps to the item itself. If its installed Chrome app is running, Ultimate Inbox
-  activates that project's app and hands the link to its focused window. Otherwise it uses macOS Automation to find the
-  single existing Chrome window or tab for the project — a regular tab or a Chrome `--app` window — brings that window
-  forward and navigates only that tab. This works with the same port on `ultimate.localhost`, `127.0.0.1`, `localhost`
-  and `[::1]`, and keeps the matching tab's current origin.
-- On the first jump that needs Chrome Automation, allow **Ultimate Inbox** to control **Google Chrome**. If you previously
-  denied it, use System Settings → Privacy & Security → Automation. A denied or unsuccessful attempt shows an error rather
-  than opening a duplicate window. If no Chrome window or installed app is open for the project, or more than one window,
-  tab or installed app matches it, the companion shows an error naming the project's URL to open instead of starting a new
-  window or tab. If the item was answered or dismissed in the meantime, refresh the menu rather than reopening it.
+- Clicking a message or its notification jumps to the item itself. Ultimate Inbox uses macOS Automation to find the
+  single existing Chrome window or tab for the project — a regular tab, a Chrome `--app` window or an installed Chrome
+  app window — brings that window forward and navigates only that tab. This works with the same port on
+  `ultimate.localhost`, `127.0.0.1`, `localhost` and `[::1]`, and keeps the matching tab's current origin.
+- On the first jump, allow **Ultimate Inbox** to control **Google Chrome**. If you previously denied it, use System
+  Settings → Privacy & Security → Automation. A denied or unsuccessful attempt shows an error rather than opening a
+  duplicate window. If no window matches, the error names the project's URL to open manually. If more than one window
+  or tab matches, close the extra ones and try again. The companion never creates a Chrome window or tab.
+  If the item was answered or dismissed in the meantime, refresh the menu rather than reopening it.
 
 The companion reads project and supervisor metadata under `~/.ultimate/projects` and calls the Inbox over loopback;
 it doesn't read databases, browser history or credentials. It doesn't discover tailnet projects, servers started with
@@ -53,3 +52,22 @@ it doesn't read databases, browser history or credentials. It doesn't discover t
 part of the native count.
 
 Run the Swift tests with `macos/inbox/build.sh --test`.
+
+## Live regression check
+
+Use a disposable Chrome profile and a test project with an unanswered Inbox item. Keep the installed companion's signing
+identity when testing a new build; do not reset permissions. Install a temporary PWA only with the user's permission,
+and uninstall it and remove the disposable profile afterwards.
+
+1. With exactly one project tab open, leave a different tab active and a different Chrome instance in front. Click the
+   item's menu entry. The existing project window comes forward, its tab becomes active and the selected item opens.
+   Window and tab counts must stay unchanged; unrelated tabs must keep their URLs.
+2. Repeat for a Chrome `--app` window and an installed PWA window, including a minimized window. Check focus after the
+   page loads, not immediately after assigning its URL. Chrome's window ordering brings the window forward; do not set
+   its AppleScript `minimized` property as part of the jump.
+3. Open a second matching project tab or PWA window, including one in another Chrome instance. Clicking the item must
+   report ambiguity without changing either URL. An installed PWA plus a regular tab is ambiguous too.
+4. Close only the test project's windows and click again. The error must identify the project URL; no window or tab
+   may be created.
+5. With the companion running, create a new waiting item and click its delivered notification. Repeat the success,
+   missing-window and ambiguity checks. Pre-existing items do not generate notifications when the companion starts.

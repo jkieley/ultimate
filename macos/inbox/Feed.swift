@@ -108,14 +108,12 @@ struct InboxState {
 }
 
 private enum InboxLookupError: LocalizedError {
-    case unavailable, noLongerWaiting, appDidNotRespond
+    case unavailable, noLongerWaiting
 
     var errorDescription: String? {
         switch self {
         case .unavailable: "This Ultimate project is offline or unreachable."
         case .noLongerWaiting: "This item is no longer waiting."
-        case .appDidNotRespond:
-            "The Ultimate Chrome app did not respond. Bring its window to the front, reload it, and try again."
         }
     }
 }
@@ -133,10 +131,6 @@ private enum InboxClient {
     struct Snapshot: Decodable {
         let revision: String
         let items: [InboxItem]
-    }
-
-    private struct OpenResult: Decodable {
-        let opened: Bool
     }
 
     private struct Reply<Result: Decodable>: Decodable {
@@ -169,13 +163,6 @@ private enum InboxClient {
             "waiting", project: project, args: since.map { ["since": $0] } ?? [:],
             timeout: since == nil ? 4 : 20, session: session
         )
-    }
-
-    static func open(_ project: Project, origin: String, key: String, session: URLSession) async throws -> Bool {
-        let result: OpenResult = try await call(
-            "open-installed", project: project, args: ["origin": origin, "key": key], timeout: 12, session: session
-        )
-        return result.opened
     }
 
     private static func call<Result: Decodable>(
@@ -272,18 +259,6 @@ final class InboxFeed {
             throw InboxLookupError.noLongerWaiting
         }
         return running.project
-    }
-
-    func openInstalledApp(project: Project, origin: String, key: String) async throws {
-        let opened: Bool
-        do {
-            opened = try await InboxClient.open(project, origin: origin, key: key, session: session)
-        } catch {
-            try Task.checkCancellation()
-            throw InboxLookupError.appDidNotRespond
-        }
-        try Task.checkCancellation()
-        guard opened else { throw InboxLookupError.appDidNotRespond }
     }
 
     private func reconcile(force: Bool) {

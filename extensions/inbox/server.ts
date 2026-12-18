@@ -30,7 +30,6 @@ import type { ExtensionHost } from '../../server/extensions.ts'
 import { Standing } from '../subagents/api.ts'
 import { Messages } from '../messages/api.ts'
 import { RunFailed } from './api.ts'
-import { claimInstalled, InstalledOpen, openInstalled } from './installed.ts'
 import { inboxItems, kindOf, plainTitleOf, waitsOnUser } from './items.shared.ts'
 import { AddAction, InboxDoc, DoneAction, WaitingAction } from './refs.ts'
 import type { Item } from './refs.ts'
@@ -84,7 +83,7 @@ const OldestFirstIdempotencyReceipts = defineDoc<{ keys: { key: string; item: It
   fork: 'initial',
   initial: () => ({ keys: [] }),
 })
-export const docs = [Inbox, V2MigrationRecorded, OldestFirstIdempotencyReceipts, InstalledOpen]
+export const docs = [Inbox, V2MigrationRecorded, OldestFirstIdempotencyReceipts]
 
 const OWNERS = ['user', 'ultimate'] as const
 
@@ -221,8 +220,6 @@ export const actions = {
   done: implementAction(DoneAction, (args, { host }) =>
     host.harness().commit((tx) => mark(tx, field(args, 'id')), context),
   ),
-  'open-installed': openInstalled,
-  'claim-installed': claimInstalled,
   waiting: implementAction(WaitingAction, async (args, { host, signal }) => {
     if (field(args, 'projectRoot') !== host.projectRoot)
       throw new Error('Project does not match this instance. Refresh the local project list.')

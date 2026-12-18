@@ -6,32 +6,12 @@ enum Chrome {
     private static let bundleID = "com.google.Chrome"
 
     static func jump(
-        port: Int, project: String, key: String, openInstalledApp: @MainActor (String) async throws -> Void
+        port: Int, project: String, key: String
     ) async throws {
         guard ChromeOrigin("http://ultimate.localhost:\(port)", port: port) != nil else {
             throw ChromeError.invalidPort
         }
         let workspace = NSWorkspace.shared
-        let shims = workspace.runningApplications.compactMap { app -> ChromeShim? in
-            guard let id = app.bundleIdentifier, id.hasPrefix("\(bundleID).app."),
-                  let url = app.bundleURL, let bundle = Bundle(url: url),
-                  let executable = app.executableURL?.standardizedFileURL,
-                  executable == url.appendingPathComponent("Contents/MacOS/app_mode_loader").standardizedFileURL,
-                  bundle.object(forInfoDictionaryKey: "CrBundleIdentifier") as? String == bundleID,
-                  let appID = bundle.object(forInfoDictionaryKey: "CrAppModeShortcutID") as? String,
-                  appID.utf8.count == 32, appID.utf8.allSatisfy({ (97...112).contains($0) }),
-                  id == "\(bundleID).app.\(appID)" || id.hasSuffix("-\(appID)"),
-                  let shortcut = bundle.object(forInfoDictionaryKey: "CrAppModeShortcutURL") as? String,
-                  let origin = ChromeOrigin(shortcut, port: port) else { return nil }
-            return ChromeShim(pid: app.processIdentifier, origin: origin)
-        }
-        if let shim = try ChromeTargets.shim(project: project, shims) {
-            guard let app = NSRunningApplication(processIdentifier: shim.pid), !app.isTerminated,
-                  app.isActive || app.activate() else { throw ChromeError.cannotActivate }
-            try await openInstalledApp(shim.origin.url.absoluteString)
-            return
-        }
-
         guard workspace.urlForApplication(withBundleIdentifier: bundleID) != nil else {
             throw ChromeError.notInstalled
         }
@@ -53,11 +33,6 @@ enum Chrome {
     }
 }
 
-struct ChromeShim: Equatable, Sendable {
-    let pid: pid_t
-    let origin: ChromeOrigin
-}
-
 struct ChromeCandidate: Equatable, Sendable {
     let pid: pid_t
     let windowID: String
@@ -67,11 +42,6 @@ struct ChromeCandidate: Equatable, Sendable {
 }
 
 enum ChromeTargets {
-    static func shim(project: String, _ shims: [ChromeShim]) throws -> ChromeShim? {
-        if shims.count > 1 { throw ChromeError.multipleApps(project) }
-        return shims.first
-    }
-
     static func window(project: String, port: Int, _ candidates: [ChromeCandidate]) throws -> ChromeCandidate {
         if candidates.isEmpty { throw ChromeError.noWindow(project, port) }
         if candidates.count > 1 {
@@ -114,7 +84,6 @@ enum ChromeError: LocalizedError {
     case script(Int)
     case noWindow(String, Int)
     case multipleWindows(String, Int, Int)
-    case multipleApps(String)
 
     var errorDescription: String? {
         switch self {
@@ -130,8 +99,6 @@ enum ChromeError: LocalizedError {
             "No Google Chrome window is open for \(project). Open http://ultimate.localhost:\(port) in Google Chrome, then try again."
         case .multipleWindows(let project, let port, let count):
             "Google Chrome has \(count) windows or tabs open for \(project) on port \(port). Close the extra ones, then try again."
-        case .multipleApps(let project):
-            "More than one installed Chrome app is running for \(project). Quit the extra one, then try again."
         }
     }
 }
@@ -170,9 +137,6 @@ private struct ChromeEvents {
         if try identifier(of: active) != candidate.tabID {
             try set(active, to: tab)
             guard try identifier(of: active) == candidate.tabID else { throw ChromeError.tabChanged }
-        }
-        if try get(code("pmnd"), of: window).booleanValue {
-            try set(property(code("pmnd"), of: window), to: Descriptor(boolean: false))
         }
         try set(property(code("pidx"), of: window), to: Descriptor(int32: 1))
         guard try tabURL(code("URL "), of: tab) == url else { throw ChromeError.tabChanged }

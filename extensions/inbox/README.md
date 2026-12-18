@@ -88,9 +88,3 @@ A question's key is `message:<id>`, an inbox item's `<kind>:<id>`. A link to a q
   waits for the summary to change, or returns it unchanged after about 15 seconds. Items are oldest first and match
   the Inbox's **For you** filter, with its plain-text titles and epoch millisecond times, except that browser-only
   providers are not included. No built-in extension ships a browser-only provider today.
-- `open-installed { projectRoot, origin, key }` → `{ opened }`. After focusing the running installed app, the
-  companion hands it a built-in Inbox key at its exact HTTP loopback origin on this instance's port. The request
-  expires after eight seconds. `opened` is false if the request is refused or no app claims it in time.
-- `claim-installed { nonce, origin }` → true once for the matching, unexpired request. Only a focused standalone
-  page tries to claim it, then opens the Inbox entry in place. It does not open, reload or select browser tabs;
-  the normal shared Inbox view state still applies.

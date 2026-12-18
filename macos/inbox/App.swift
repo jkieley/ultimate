@@ -160,9 +160,7 @@ final class InboxApp: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNot
         defer { jumping = false }
         do {
             let project = try await feed.resolve(projectID: target.projectID, key: target.key, at: target.at)
-            try await Chrome.jump(port: project.port, project: project.name, key: target.key) { origin in
-                try await feed.openInstalledApp(project: project, origin: origin, key: target.key)
-            }
+            try await Chrome.jump(port: project.port, project: project.name, key: target.key)
             center.removeDeliveredNotifications(withIdentifiers: [target.identifier])
         } catch {
             let alert = NSAlert()
