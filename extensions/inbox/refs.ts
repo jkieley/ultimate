@@ -31,6 +31,15 @@ export const AddAction = actionRef<{ text: string; owner: Item['owner']; key?: s
 /** `{ id }` → the item, ticked or dismissed. */
 export const DoneAction = actionRef<{ id: number }, Item>('inbox', 'done')
 
+/** Built-in items waiting on the user, in Inbox order. A matching revision waits for a change or the deadline. */
+export const WaitingAction = actionRef<
+  { projectRoot: string; since?: string },
+  {
+    revision: string
+    items: { key: string; title: string; kind: 'question' | Item['kind']; at: number }[]
+  }
+>('inbox', 'waiting')
+
 /**
  * A run failed and was reported; the inbox keeps it as a failure item. `owner` is 'user' when no agent was told of
  * it (@ultimate's own failed run), else 'ultimate'. Emit it in the commit that records the report.

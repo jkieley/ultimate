@@ -48,7 +48,7 @@ export function keyOf(value: unknown): string | undefined {
 }
 
 export const inboxItems = (
-  messages: readonly Message[],
+  messages: readonly Message[] = [],
   provided: readonly (readonly InboxItem[])[] = [],
   own: readonly Item[] = [],
 ): Entry[] =>
@@ -73,7 +73,8 @@ export const inboxItems = (
 
 export const waitsOnUser = (entry: Entry) => entry.own?.owner !== 'ultimate'
 
-export const kindOf = (entry: Entry) => (entry.message ? 'question' : entry.own?.kind)
+export const kindOf = (entry: Entry): 'question' | Item['kind'] | undefined =>
+  entry.message ? 'question' : entry.own?.kind
 
 export type Look = 'question' | 'preview' | 'notice' | 'failure' | 'todo' | 'delegated'
 
@@ -214,6 +215,8 @@ export const senderOf = (entry: Entry): Sender =>
 export const titleOf = (entry: Entry) =>
   entry.message ? lead(entry.message.text).title : (entry.own?.text ?? entry.item!.title)
 
+export const plainTitleOf = (entry: Entry) => readerText(titleOf(entry))
+
 export function toRow(entry: Entry): Row {
   const { key, at, message, item } = entry
   const gist = message ? message.questions?.[0]?.text : item?.gist
@@ -222,7 +225,7 @@ export function toRow(entry: Entry): Row {
     at,
     ...senderOf(entry),
     tag: tagOf(entry),
-    title: readerText(titleOf(entry)),
+    title: plainTitleOf(entry),
     gist: gist && readerText(gist),
     more: Math.max(0, (message?.questions?.length ?? 0) - 1),
     message: message?.id,

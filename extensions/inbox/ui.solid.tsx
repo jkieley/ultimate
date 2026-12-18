@@ -3,7 +3,7 @@ import { createMemo } from 'solid-js'
 import { useAllProvided, ROOT, useDocOf } from '@/sdk/solid'
 import { MessagesDoc } from '../messages/refs.ts'
 import { emptyMessages } from '../messages/ui.solid.tsx'
-import { inboxItems, waitsOnUser } from './items.web.ts'
+import { inboxItems, waitsOnUser } from './items.shared.ts'
 import { InboxItems } from './points.web.ts'
 import { InboxDoc } from './refs.ts'
 

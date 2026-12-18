@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { int, obj, opt, str } from '@earendil-works/pi-schema'
 import { Thread } from '../conversations/api.ts'
 import { strEnum } from '../../lib/schema.ts'
@@ -10,8 +11,14 @@ import {
   ROOT_CONVERSATION_ID,
 } from '@earendil-works/pi-durable'
 import type { ConversationId, JsonObject, Tx } from '@earendil-works/pi-durable'
-import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
+import {
+  awaitWithContext,
+  BACKGROUND_CONTEXT as context,
+  withAbortSignal,
+} from '@earendil-works/chord/context'
 import { implementAction } from '../../lib/actions.ts'
+import { onCommit } from '../../lib/commits.ts'
+import { deadline } from '../../lib/timers.shared.ts'
 import {
   clearV2MigrationMarker,
   formatV2MigrationTodo,
@@ -21,8 +28,10 @@ import {
 import { NoticeEvent } from '../../shared/events.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { Standing } from '../subagents/api.ts'
+import { Messages } from '../messages/api.ts'
 import { RunFailed } from './api.ts'
-import { AddAction, InboxDoc, DoneAction } from './refs.ts'
+import { inboxItems, kindOf, plainTitleOf, waitsOnUser } from './items.shared.ts'
+import { AddAction, InboxDoc, DoneAction, WaitingAction } from './refs.ts'
 import type { Item } from './refs.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
 
@@ -209,6 +218,64 @@ export const actions = {
   done: implementAction(DoneAction, (args, { host }) =>
     host.harness().commit((tx) => mark(tx, field(args, 'id')), context),
   ),
+  waiting: implementAction(WaitingAction, async (args, { host, signal }) => {
+    if (field(args, 'projectRoot') !== host.projectRoot)
+      throw new Error('Project does not match this instance. Refresh the local project list.')
+    const since = field(args, 'since')
+    if (since !== undefined && typeof since !== 'string')
+      throw new Error('Expected a revision string')
+
+    const harness = host.harness()
+    const caller = withAbortSignal(signal, context)
+    let changed = Promise.withResolvers<void>()
+    let dirty = false
+    let expired = false
+    const stop = onCommit(harness, ({ changes }) => {
+      if (
+        changes.some(
+          (change) =>
+            change.type === 'document' &&
+            change.conversationId === ROOT_CONVERSATION_ID &&
+            (change.record.kind === Messages.definition.kind ||
+              change.record.kind === Inbox.definition.kind),
+        )
+      ) {
+        dirty = true
+        changed.resolve()
+      }
+    })
+    const cancelDeadline = deadline(15_000, () => {
+      expired = true
+      changed.resolve()
+    })
+    try {
+      for (;;) {
+        dirty = false
+        const [board, todos] = await Promise.all([
+          harness.snapshot(Messages, ROOT_CONVERSATION_ID, caller),
+          harness.snapshot(Inbox, ROOT_CONVERSATION_ID, caller),
+        ])
+        signal.throwIfAborted()
+        if (!dirty || expired) {
+          const items = inboxItems(board?.messages, undefined, todos?.items)
+            .filter(waitsOnUser)
+            .flatMap((entry) => {
+              const kind = kindOf(entry)
+              return kind
+                ? [{ key: entry.key, title: plainTitleOf(entry), kind, at: entry.at }]
+                : []
+            })
+          const revision = createHash('sha256').update(JSON.stringify(items)).digest('hex')
+          if (revision !== since || expired) return { revision, items }
+        }
+        await awaitWithContext(changed.promise, caller)
+        changed = Promise.withResolvers<void>()
+      }
+    } finally {
+      stop()
+      cancelDeadline()
+    }
+  }),
 }
 
 const callerIsUltimate = async (tx: Tx, id: ConversationId) =>

@@ -24,8 +24,8 @@ import {
   asFilter,
   filterFor,
   keyOf,
-} from './items.web.ts'
-import type { Anchor, Answered, Filter, Selection } from './items.web.ts'
+} from './items.shared.ts'
+import type { Anchor, Answered, Filter, Selection } from './items.shared.ts'
 
 const emptyWords: Record<Filter, string> = {
   all: 'Nothing waits on you',

@@ -14,8 +14,8 @@ import {
 } from '@/sdk/solid'
 import { ConversationRef } from '../conversations/ui.solid.tsx'
 import { LookIcon } from './item.solid.tsx'
-import { SELECTED, amber, late, shown, since } from './items.web.ts'
-import type { Anchor, Row, Selection } from './items.web.ts'
+import { SELECTED, amber, late, shown, since } from './items.shared.ts'
+import type { Anchor, Row, Selection } from './items.shared.ts'
 
 function InboxRow(props: {
   row: Row

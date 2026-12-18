@@ -3,7 +3,7 @@ import { defineWebExtension, events, provide } from '@/sdk/solid'
 import { UnderUltimate } from '../sidebar/ui.solid.tsx'
 import { TodoCall } from './call.solid.tsx'
 import { CardLink } from './card-link.solid.tsx'
-import { SURFACE } from './items.web.ts'
+import { SURFACE } from './items.shared.ts'
 import {
   AppBadge,
   InboxSurface,

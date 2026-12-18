@@ -11,8 +11,8 @@ import {
   useDocOf,
 } from '@/sdk/solid'
 import { MessagesDoc } from '../messages/refs.ts'
-import { cardMention, lead } from './items.web.ts'
-import type { CardMention } from './items.web.ts'
+import { cardMention, lead } from './items.shared.ts'
+import type { CardMention } from './items.shared.ts'
 
 const stateWords = {
   waiting: 'waits on you',

@@ -12,8 +12,8 @@ import {
   toRow,
   UNLOADED,
   WAIT_WARNING_AFTER_MS,
-} from '../../items.web.ts'
-import type { Anchor, Entry, Selection } from '../../items.web.ts'
+} from '../../items.shared.ts'
+import type { Anchor, Entry, Selection } from '../../items.shared.ts'
 import type { Item } from '../../refs.ts'
 import type { InboxItem } from '../../points.web.ts'
 import type { Message } from '../../../messages/refs.ts'

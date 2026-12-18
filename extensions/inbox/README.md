@@ -82,3 +82,9 @@ A question's key is `message:<id>`, an inbox item's `<kind>:<id>`. A link to a q
 - `add { text, owner, key? }` → the new to-do. A `key` (at most 200 characters) seen among the newest 500 returns the
   to-do it first filed instead of adding a second, so a retry after a timeout files once.
 - `done { id }` → the item, ticked (a to-do) or dismissed (a notice or failure).
+- `waiting { projectRoot, since? }` → `{ revision, items: [{ key, title, kind, at }] }` for the local companion.
+  POST `{ args }` to `/api/extensions/inbox/actions/waiting` with the instance's loopback URL as `Origin`.
+  `projectRoot` must match the running project. The first read returns immediately; passing back its `revision`
+  waits for the summary to change, or returns it unchanged after about 15 seconds. Items are oldest first and match
+  the Inbox's **For you** filter, with its plain-text titles and epoch millisecond times, except that browser-only
+  providers are not included. No built-in extension ships a browser-only provider today.
