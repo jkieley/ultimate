@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
-import { appendFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { git } from '../../../../lib/git.ts'
+import { groupAlive } from '../../../../lib/process-group.ts'
 import { pace } from '../../../../lib/timers.shared.ts'
 import { scriptedModel } from '../../../../test/e2e/scripted-model.ts'
 import { attach, children } from '../../../../test/e2e/supervisor-helpers.ts'
@@ -48,7 +49,9 @@ async function fixture(failInstall = false) {
   model = await scriptedModel((last) =>
     last.role === 'user' && last.text.includes('land the fixture')
       ? { tool: { name: 'workspace', args: { action: 'submit', divergence: 'None' } } }
-      : { text: 'Done.' },
+      : last.role === 'user' && last.text.includes('start a background server')
+        ? { tool: { name: 'bash', args: { command: 'exec sleep 300', background: true } } }
+        : { text: 'Done.' },
   )
   const start = async (project: string, name: string) => {
     const home = join(dir, `state-${name}`)
@@ -86,7 +89,7 @@ async function fixture(failInstall = false) {
       30_000,
       () => pace(20),
     )
-    return { url: urlPattern.exec(output)![1], output: () => output }
+    return { url: urlPattern.exec(output)![1], output: () => output, home }
   }
   const [local, sibling] = await Promise.all([start(root, 'local'), start(app, 'app')])
   const [localEvents, siblingEvents] = await Promise.all([attach(local.url), attach(sibling.url)])
@@ -100,7 +103,7 @@ async function fixture(failInstall = false) {
     if (res.status !== 200) throw new Error(`${name}: ${JSON.stringify(res.data)}`)
     return res.data.result
   }
-  const land = async () => {
+  const land = async (changes?: { path: string; text: string }[]) => {
     const { id } = await action(local.url, 'create', { title: 'Verified test landing' })
     let tree: string | undefined
     await until(
@@ -112,7 +115,10 @@ async function fixture(failInstall = false) {
       10_000,
       () => pace(50),
     )
-    await appendFile(join(tree!, 'server/main.ts'), '\nexport const coreRolloutFixture = true\n')
+    if (changes) {
+      for (const change of changes) await appendFile(join(tree!, change.path), change.text)
+    } else
+      await appendFile(join(tree!, 'server/main.ts'), '\nexport const coreRolloutFixture = true\n')
     if (failInstall) await appendFile(join(tree!, 'pnpm-lock.yaml'), '\n# fixture package change\n')
     await git(tree!, 'add', '.')
     await git(tree!, 'commit', '-m', 'Change the running core')
@@ -164,5 +170,79 @@ it('does not approve a rollout after a failed install even if pnpm wrote its ins
   expect(await f.action(f.sibling.url, 'state', null, 'update')).toMatchObject({ install: true })
   await pace(11_000)
   expect(f.localEvents.system().process.generation).toBe(1)
+  expect(f.siblingEvents.system().process.generation).toBe(1)
+})
+
+it('swaps both supervisors with a live background group and a preview pid, keeping the group stoppable', async () => {
+  const f = await fixture()
+  const conversation = (await post(f.local.url, '/api/conversations', {})).data.id as number
+  expect(
+    (
+      await post(f.local.url, `/api/conversations/${conversation}/submit`, {
+        text: 'start a background server',
+      })
+    ).status,
+  ).toBe(202)
+  const groupDir = join(f.local.home, 'background', String(conversation))
+  let pgid = 0
+  await until(
+    async () => {
+      const files = await readdir(groupDir).catch(() => [])
+      const pidFile = files.find((file) => file.endsWith('.pid'))
+      if (!pidFile) return false
+      pgid = Number((await readFile(join(groupDir, pidFile), 'utf8')).trim())
+      return Number.isSafeInteger(pgid) && pgid > 1
+    },
+    15_000,
+    () => pace(50),
+  )
+  await mkdir(join(f.sibling.home, 'preview-pids'), { recursive: true })
+  await writeFile(join(f.sibling.home, 'preview-pids', 'fixture.txt'), 'preview running\n')
+  await f.land()
+  await until(
+    async () => (await f.action(f.local.url, 'landings'))?.length > 0,
+    20_000,
+    () => pace(50),
+  )
+  await until(
+    () => [f.localEvents, f.siblingEvents].every((s) => s.system().process.generation === 2),
+    30_000,
+    () => pace(50),
+  )
+  expect(groupAlive(pgid)).toBe(true)
+  expect(
+    (
+      await post(f.local.url, '/api/extensions/conversations/actions/conclude', {
+        args: { ids: [conversation] },
+      })
+    ).status,
+  ).toBe(200)
+  await until(
+    () => !groupAlive(pgid),
+    10_000,
+    () => pace(50),
+  )
+})
+
+it('applies an extension and web-only landing to a sibling without swapping its core', async () => {
+  const f = await fixture()
+  const buildBefore = f.siblingEvents.system().build.extensions.workspaces
+  const webBefore = f.siblingEvents.system().web.id
+  await f.land([
+    { path: 'extensions/workspaces/README.md', text: '\n\nFixture extension change.\n' },
+    { path: 'web/src/index.css', text: '\n/* Fixture web landing. */\n' },
+  ])
+  await until(
+    async () => (await f.action(f.local.url, 'landings'))?.length > 0,
+    20_000,
+    () => pace(50),
+  )
+  await until(
+    () =>
+      f.siblingEvents.system().build.extensions.workspaces !== buildBefore &&
+      f.siblingEvents.system().web.id !== webBefore,
+    30_000,
+    () => pace(50),
+  )
   expect(f.siblingEvents.system().process.generation).toBe(1)
 })

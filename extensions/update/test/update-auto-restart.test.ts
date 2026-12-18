@@ -12,7 +12,6 @@ import { removeTemp, temp } from '../../../test/helpers.ts'
 import { AutomationsApi } from '../../automations/api.ts'
 import { BackgroundGroups, PendingWork } from '../../coding-tools/api.ts'
 import { Answered, Overview } from '../../conversations/api.ts'
-import { InstanceApi } from '../../instance/api.ts'
 import { PauseApi } from '../../pause/api.ts'
 import { WorkspacesApi } from '../../workspaces/api.ts'
 import update, {
@@ -49,7 +48,6 @@ async function fixture() {
   const activity = {
     paused: false,
     conversations: [] as { busy: boolean; inputAt?: number; answerAt?: number }[],
-    previews: [] as object[],
   }
   const clone = { head: 'head', stale: true }
   const docs = new Map<unknown, unknown>()
@@ -100,7 +98,6 @@ async function fixture() {
     },
     want: (api: unknown) => {
       if (api === PauseApi) return { paused: () => activity.paused }
-      if (api === InstanceApi) return { running: async () => activity.previews }
       return undefined
     },
     implement: () => {},
@@ -164,7 +161,6 @@ async function fixture() {
     open: () => Promise.all(opens.splice(0)),
     commit: async (changes: unknown[]) => {
       for (const advance of commitObservers) advance({ seq: 1, changes })
-      await (resources.get('update.state') as { arming?: Promise<void> }).arming
     },
     state: () =>
       fakeHost.resource('update.state', () => {
@@ -227,18 +223,6 @@ it.each<[string, (fixture: Fixture) => void | Promise<void>]>([
     'an install',
     ({ state }) => {
       state().installing = Promise.resolve()
-    },
-  ],
-  [
-    'a background command',
-    ({ docs }) => {
-      docs.set(BackgroundGroups, { started: { 2: ['group'] } })
-    },
-  ],
-  [
-    'a running preview',
-    ({ activity }) => {
-      activity.previews.push({ conversationId: 2 })
     },
   ],
 ])('blocks automatic restart with %s', async (_label, arrange) => {
@@ -340,19 +324,16 @@ it('drains during a run without resetting the settle timer and suppresses a fail
   expect(f.restart).toHaveBeenCalledTimes(3)
 })
 
-it('checks again after the tick’s settle window and cancels pending checks on close', async () => {
+it('checks again after the next tick and cancels pending checks on close', async () => {
   const f = await fixture()
   await writeJson(f.settings, { update: { channel: 'nightly', autoRestartWhenIdle: true } })
   vi.useFakeTimers()
   update(f.host)
+  f.clone.stale = false
   await f.advance(30_000)
-  await f.advance(AUTO_RESTART_SETTLE_MS - 1)
   expect(f.restart).not.toHaveBeenCalled()
-  f.activity.previews.push({ conversationId: 2 })
-  await f.advance(1)
-  expect(f.restart).not.toHaveBeenCalled()
-  f.activity.previews.length = 0
-  await f.advance(TICK - AUTO_RESTART_SETTLE_MS - 30_000)
+  f.clone.stale = true
+  await f.advance(TICK - 30_000)
   await f.advance(AUTO_RESTART_SETTLE_MS - 1)
   expect(f.restart).not.toHaveBeenCalled()
   await f.advance(1)
@@ -362,65 +343,15 @@ it('checks again after the tick’s settle window and cancels pending checks on 
   expect(vi.getTimerCount()).toBe(0)
 })
 
-it('cancels the timer when a background command starts and waits a full window after it clears', async () => {
+it('restarts automatically while background commands are active', async () => {
   const f = await fixture()
   await writeJson(f.settings, { update: { channel: 'nightly', autoRestartWhenIdle: true } })
+  f.docs.set(BackgroundGroups, { started: { 2: ['dev-server'] } })
   vi.useFakeTimers()
   update(f.host)
-  await f.open()
   await f.advance(30_000)
-  await f.advance(AUTO_RESTART_SETTLE_MS - 1_000)
-  const change = {
-    type: 'document',
-    kind: 'change',
-    record: { kind: BackgroundGroups.definition.kind },
-  }
-  f.docs.set(BackgroundGroups, { started: { '1': ['bg-1'] } })
-  await f.commit([change])
-  f.docs.set(BackgroundGroups, { started: {} })
-  await f.commit([change])
-  await f.advance(1_000)
-  expect(f.restart).not.toHaveBeenCalled()
-  await f.advance(AUTO_RESTART_SETTLE_MS - 1_001)
-  expect(f.restart).not.toHaveBeenCalled()
-  await f.advance(1)
+  await f.advance(AUTO_RESTART_SETTLE_MS)
   expect(f.restart).toHaveBeenCalledTimes(1)
-})
-
-it('does not restart when a new background group invalidates an in-flight check', async () => {
-  const f = await fixture()
-  await writeJson(f.settings, { update: { channel: 'nightly', autoRestartWhenIdle: true } })
-  const checkPaused = Promise.withResolvers<void>()
-  const releaseCheck = Promise.withResolvers<void>()
-  let pauseNextSnapshot = false
-  const originalHarness = f.fakeHost.harness()
-  f.fakeHost.harness = () => ({
-    ...originalHarness,
-    snapshot: async (doc: unknown, id: number) => {
-      const snapshot = await originalHarness.snapshot(doc, id)
-      if (pauseNextSnapshot && doc === BackgroundGroups) {
-        pauseNextSnapshot = false
-        checkPaused.resolve()
-        await releaseCheck.promise
-      }
-      return snapshot
-    },
-  })
-  vi.useFakeTimers()
-  update(f.host)
-  await f.open()
-  await f.advance(30_000)
-  pauseNextSnapshot = true
-  const firing = f.advance(AUTO_RESTART_SETTLE_MS)
-  await checkPaused.promise
-  f.docs.set(BackgroundGroups, { started: { 2: ['group'] } })
-  await f.commit([
-    { type: 'document', kind: 'change', record: { kind: BackgroundGroups.definition.kind } },
-  ])
-  releaseCheck.resolve()
-  await firing
-  expect(f.restart).not.toHaveBeenCalled()
-  expect(await readJson(join(f.root, 'update-auto-restart.json'), null)).toBeNull()
 })
 
 it.each([
@@ -456,8 +387,8 @@ it.each([
   },
 )
 
-it('aborts an in-flight automatic drain silently when a background server starts, the host pauses, or auto-restart is disabled', async () => {
-  for (const revoke of ['background', 'pause', 'disable'] as const) {
+it('aborts an in-flight automatic drain silently when the host pauses or auto-restart is disabled', async () => {
+  for (const revoke of ['pause', 'disable'] as const) {
     const f = await fixture()
     await writeJson(f.settings, { update: { channel: 'nightly', autoRestartWhenIdle: true } })
     const started = Promise.withResolvers<AbortSignal>()
@@ -475,12 +406,7 @@ it('aborts an in-flight automatic drain silently when a background server starts
     const draining = f.advance(AUTO_RESTART_SETTLE_MS)
     const signal = await started.promise
     expect(signal.aborted).toBe(false)
-    if (revoke === 'background') {
-      f.docs.set(BackgroundGroups, { started: { 2: ['dev-server'] } })
-      await f.commit([
-        { type: 'document', kind: 'change', record: { kind: BackgroundGroups.definition.kind } },
-      ])
-    } else if (revoke === 'pause') {
+    if (revoke === 'pause') {
       f.activity.paused = true
       await f.commit([{ type: 'document', kind: 'change', record: { kind: 'pause.state' } }])
     } else {

@@ -1,5 +1,5 @@
 import { existsSync, watch } from 'node:fs'
-import { readdir, realpath, stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import { ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
@@ -10,7 +10,7 @@ import { installOwed } from '../../lib/packages.ts'
 import { every } from '../../lib/timers.shared.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { DRAIN_TIMED_OUT, RESTART_ABORTED, SWAP_IN_PROGRESS } from '../../shared/protocol.ts'
-import { BackgroundGroups, PendingWork } from '../coding-tools/api.ts'
+import { PendingWork } from '../coding-tools/api.ts'
 import { LandingRestartGate } from './api.ts'
 
 const receiptName = 'ultimate-landing-core.json'
@@ -68,46 +68,76 @@ export async function watchLandedCore(
   const { root, path } = checkout
   const attemptFile = join(host.home, 'workspaces-core-restart.json')
   const indexLock = join(dirname(path), 'index.lock')
-  const state = host.resource<{ current?: Promise<void> }>('workspaces.core-restart', () => ({}))
+  const state = host.resource<{ current?: Promise<void>; noted?: string }>(
+    'workspaces.core-restart',
+    () => ({}),
+  )
   const stopping = new AbortController()
-  const blocked = async () => {
-    if (stopping.signal.aborted || (await landing())) return true
-    const [groups, tests, previewPids] = await Promise.all([
-      host.harness().snapshot(BackgroundGroups, ROOT_CONVERSATION_ID, context),
-      host.harness().snapshot(PendingWork, ROOT_CONVERSATION_ID, context),
-      readdir(join(host.home, 'preview-pids')).catch(ignoring(isMissing)),
-    ])
-    return (
-      host.want(LandingRestartGate)?.allowed() === false ||
-      !!previewPids?.length ||
-      Object.values(groups?.started ?? {}).some((ids) => ids.length > 0) ||
-      Object.values(tests?.pending ?? {}).some((jobs) => Object.keys(jobs).length > 0)
-    )
-  }
-  const eligible = async (): Promise<string | undefined> => {
+  type Next =
+    | { kind: 'none' }
+    | { kind: 'wait' }
+    | { kind: 'blocked'; reason: string }
+    | { kind: 'ready'; key: string }
+  const check = async (): Promise<Next> => {
+    if (stopping.signal.aborted) return { kind: 'none' }
     const receipt = await receiptFor(checkout)
-    if (!receipt || receipt.installedAt === undefined) return undefined
+    if (!receipt || receipt.installedAt === undefined) return { kind: 'none' }
     if (receipt.installedAt <= Date.parse(host.system().process.startedAt) && !host.coreChanged())
-      return undefined
-    if ((await blocked()) || existsSync(indexLock) || (await installOwed(root))) return undefined
-    if (await git(root, '--no-optional-locks', 'status', '--porcelain')) return undefined
+      return { kind: 'none' }
+    if (await landing()) return { kind: 'wait' }
+    if (host.want(LandingRestartGate)?.allowed() === false)
+      return {
+        kind: 'blocked',
+        reason: `paused or updating; landing ${receipt.head.slice(0, 7)} applies when it clears`,
+      }
+    const tests = await host.harness().snapshot(PendingWork, ROOT_CONVERSATION_ID, context)
+    if (Object.values(tests?.pending ?? {}).some((jobs) => Object.keys(jobs).length > 0))
+      return { kind: 'wait' }
+    if (await installOwed(root))
+      return {
+        kind: 'blocked',
+        reason: `landed packages are not installed in ${root}; run pnpm install --frozen-lockfile there`,
+      }
+    if (existsSync(indexLock))
+      return {
+        kind: 'blocked',
+        reason: `git index.lock exists in ${root}; wait for git or remove the stale lock`,
+      }
+    if (await git(root, '--no-optional-locks', 'status', '--porcelain'))
+      return {
+        kind: 'blocked',
+        reason: `uncommitted changes in ${root}; commit or stash them`,
+      }
     if (
       receipt.head !== (await git(root, 'rev-parse', 'HEAD')) ||
       receipt.installedAt !== (await installedAt(root)) ||
       existsSync(indexLock)
     )
-      return undefined
-    return `${receipt.head}:${receipt.installedAt}`
+      return { kind: 'wait' }
+    return { kind: 'ready', key: `${receipt.head}:${receipt.installedAt}` }
+  }
+  const noted = (reason: string) => {
+    if (state.noted === reason) return
+    state.noted = reason
+    host.notice(`Cannot apply landed core yet: ${reason}.`)
   }
   const changedDuringSwap = 'Landed core is no longer ready to restart.'
   const reconcile = () => {
     if (state.current || stopping.signal.aborted) return
     state.current = (async () => {
-      const key = await eligible()
-      if (!key || stopping.signal.aborted || key === (await readJson(attemptFile, ''))) return
+      const next = await check()
+      if (next.kind === 'blocked') {
+        noted(next.reason)
+        return
+      }
+      state.noted = undefined
+      if (next.kind !== 'ready' || stopping.signal.aborted) return
+      const key = next.key
+      if (key === (await readJson(attemptFile, ''))) return
       const error = await host.restart(
         async () => {
-          if (key !== (await eligible()) || stopping.signal.aborted)
+          const again = await check()
+          if (again.kind !== 'ready' || again.key !== key || stopping.signal.aborted)
             throw new Error(changedDuringSwap)
           await writeJson(attemptFile, key)
         },
@@ -121,7 +151,8 @@ export async function watchLandedCore(
         error.includes(changedDuringSwap)
       )
         return
-      if (key !== (await eligible())) return
+      const after = await check()
+      if (after.kind !== 'ready' || after.key !== key) return
       await writeJson(attemptFile, key)
       host.notice(`Restart after landing failed: ${error}`)
     })()

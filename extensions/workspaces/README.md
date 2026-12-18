@@ -127,10 +127,12 @@ For each submission it:
    directory records the accepted HEAD and installed packages. Normal supervised hosts running from that checkout,
    including other projects, read the receipt and use the checked core swap if they are stale. There is no message to
    other machines or worktrees. The receipt survives a missed filesystem event; hosts also read it on open and retry
-   when blocked. A dirty checkout, an unaccepted HEAD, an incomplete install, a running preview, a background command
-   or a check defers the swap. A drain timeout leaves the host running and retries later; a failed swap leaves a
-   notice rather than retrying the same build. With Update enabled, Pause also defers the swap. Every report write
-   carries the request id `lander:<submission>`, so a replay writes once.
+   when blocked. A planned swap hands live background commands to the new core, and previews stop and are remembered
+   as stopped; neither blocks the swap. A dirty checkout, an unaccepted HEAD, an incomplete install, an active check
+   or landing, a drain timeout, a paused host or a stale git lock defers it; a dirty checkout, owed install, git lock
+   or pause shows one actionable notice rather than waiting silently. A failed swap leaves a notice rather than
+   retrying the same build. With Update enabled, Pause also defers the swap. Every report write carries the request
+   id `lander:<submission>`, so a replay writes once.
    - A failure wakes the submitter (`workspaces.lander-report`), which fixes the cause and submits again.
    - A landing ends the branch's work. The report is a note in the submitter. A later commit concludes the branch
      unless work remains: a running background command, or messages' `working` (a run, queued input, a busy subagent,

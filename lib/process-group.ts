@@ -173,6 +173,14 @@ export async function readPidFile(path: string) {
   return pid
 }
 
+export async function pidOwnedByFile(pidFile: string, pid: number) {
+  if ((await readPidFile(pidFile)) !== pid) return false
+  const start = await text(`${pidFile}.start`)
+  return start === undefined
+    ? identify(pid) !== undefined && groupAlive(pid)
+    : identify(pid) === start
+}
+
 export async function stopGroup(
   pid: number,
   options: { pidFile?: string; leader?: Group; grace?: number } = {},
@@ -190,15 +198,8 @@ export async function stopGroup(
       (leaderNotReaped() || permissionDeniedCountsAsAlive(pid))
     )
       throw new Error(`Process group ${pid} did not exit`)
-  } else {
-    const pidFileStillNamesLeader = pidFile && (await readPidFile(pidFile)) === pid
-    const start = pidFileStillNamesLeader ? await text(`${pidFile}.start`) : undefined
-    const pidFileStillProvesOwnership =
-      pidFileStillNamesLeader &&
-      (start === undefined
-        ? identify(pid) !== undefined && groupAlive(pid)
-        : identify(pid) === start)
-    if (pidFileStillProvesOwnership && !(await drainFreshlyVerifiedGroup(pid, grace)))
+  } else if (pidFile && (await pidOwnedByFile(pidFile, pid))) {
+    if (!(await drainFreshlyVerifiedGroup(pid, grace)))
       throw new Error(`Process group ${pid} did not exit`)
   }
   if (pidFile && (await readPidFile(pidFile)) === pid) {

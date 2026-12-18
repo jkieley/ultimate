@@ -27,6 +27,8 @@ import {
   createWriteTool,
 } from '@earendil-works/pi-durable/tools'
 import { formatDuration } from '../../lib/format.shared.ts'
+import { every } from '../../lib/timers.shared.ts'
+import { groupAlive, pidOwnedByFile } from '../../lib/process-group.ts'
 import { git, inWorkTree } from '../../lib/git.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { implementAction } from '../../lib/actions.ts'
@@ -49,7 +51,9 @@ import {
   forgetCommand,
   forgetStarted,
   recordStarted,
+  recordedStarted,
   startBackground,
+  startedPidFile,
   type Started,
   startedByThisProcess,
   stopStarted,
@@ -414,7 +418,11 @@ export default function codingTools(
     { exitCode, signal }: { exitCode: number | null; signal: string | null },
   ) => {
     const tail = await logTail(log)
-    const how = signal ? `was ended by ${signal}` : `exited with code ${exitCode}`
+    const how = signal
+      ? `was ended by ${signal}`
+      : exitCode === null
+        ? 'ended'
+        : `exited with code ${exitCode}`
     const content = `Background process group ${pgid} ${how}: ${command}\nLog: ${log}\n${tail ? `Last lines:\n${tail}` : '(no output)'}`
     const harness = host.harness()
     const handle = await harness.conversation(conversation, BACKGROUND_CONTEXT)
@@ -455,15 +463,81 @@ export default function codingTools(
       })
     }, BACKGROUND_CONTEXT)
   }
-  host.onOpen(() =>
-    sweepEarlierProcesses(host.home, startedByThisProcess, reportRestart)
-      .then(() =>
-        host.harness().commit((tx) => forgetStarted(tx, startedByThisProcess), BACKGROUND_CONTEXT),
+  const adopted = new Map<string, Swept>()
+  const ownsGroupFile = (file: string) =>
+    startedByThisProcess(file) ||
+    [...adopted.keys()].some((name) => file === name || file.startsWith(`${name}.`))
+  const watchAdopted = (opened: AsyncDisposableStack, group: Swept) => {
+    if (group.pgid === null) return
+    const pgid = group.pgid
+    const pidFile = startedPidFile(host.home, group)
+    let closed = false
+    let checking = false
+    const stop = every(
+      1000,
+      () => {
+        if (closed || checking) return
+        checking = true
+        inProcess(
+          'reporting the end of an adopted background group belongs to this process',
+          (async () => {
+            if (closed) return
+            if (!groupAlive(pgid) || !(await pidOwnedByFile(pidFile, pgid))) {
+              if (closed) return
+              closed = true
+              stop()
+              adopted.delete(group.name)
+              await rm(pidFile, { force: true })
+              await rm(`${pidFile}.start`, { force: true })
+              await reportEnded(
+                group.conversation,
+                { ...group, pgid },
+                { exitCode: null, signal: null },
+              )
+            }
+          })()
+            .catch((error: unknown) => {
+              if (!closed)
+                host.notice(`Reporting the end of background group ${pgid}: ${String(error)}`)
+            })
+            .finally(() => {
+              checking = false
+            }),
+        )
+      },
+      { unref: true },
+    )
+    opened.defer(() => {
+      closed = true
+      stop()
+    })
+  }
+  host.onOpen(async (opened) => {
+    const harness = host.harness()
+    if (process.env.ULTIMATE_PREVIOUS_BUILD) {
+      const recorded = await harness.snapshot(
+        BackgroundGroups,
+        ROOT_CONVERSATION_ID,
+        BACKGROUND_CONTEXT,
       )
+      for (const [id, names] of Object.entries(recorded?.started ?? {})) {
+        for (const name of names) {
+          if (startedByThisProcess(name) || adopted.has(name)) continue
+          const group = await recordedStarted(host.home, {
+            conversation: Number(id) as ConversationId,
+            name,
+          })
+          if (group) adopted.set(name, group)
+        }
+      }
+    }
+    await sweepEarlierProcesses(host.home, ownsGroupFile, reportRestart)
+      .then(() => harness.commit((tx) => forgetStarted(tx, ownsGroupFile), BACKGROUND_CONTEXT))
       .catch((error: unknown) =>
         host.notice(`Stopping background processes an earlier Ultimate left: ${String(error)}`),
-      ),
-  )
+      )
+    for (const group of adopted.values()) watchAdopted(opened, group)
+  })
   const StopBackground = defineEffect<{ groups: Started[] }, null>(
     'coding-tools.stop-background',
     async ({ groups }) => {
@@ -548,7 +622,7 @@ export default function codingTools(
           throw new Error('This conversation is concluded; its background processes are stopped')
         }
         inProcess(
-          'a restart stops the group itself, so no exit outlives the process to report',
+          'the owning process reports the group ending, or a later core reports an adopted one',
           exited
             .then((outcome) =>
               reportEnded(

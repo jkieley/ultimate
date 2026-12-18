@@ -99,14 +99,15 @@ Each update records a durable event, emitted in its own commit right after the c
 
 **Auto-restart after updates** in Settings → Update (`set-auto-restart { enabled }`) saves
 `update.autoRestartWhenIdle` in `~/.ultimate/settings.json`. It is off by default. When server code or installed
-packages change on the shared clone, an opted-in instance starts a 30-second settle window on an update check,
-an agent answer, or when background work clears. Ordinary conversation activity does not reset that window. The
-swap holds scheduling while active tasks finish their current steps, so busy or queued conversations, landings,
-and tests can resume safely in the new core. The drain gives tasks up to 60 seconds; if they are still running, it
-releases the hold and retries on a later check or answer without recording a failed attempt or showing a notice.
+packages change on the shared clone, an opted-in instance starts a 30-second settle window on an update check or
+an agent answer. Ordinary conversation activity does not reset that window. The swap holds scheduling while active
+tasks finish their current steps, so busy or queued conversations, landings, and tests can resume safely in the new
+core. Live background commands are handed to the new core; previews stop and are remembered as stopped. The drain
+gives tasks up to 60 seconds; if they are still running, it releases the hold and retries on a later check or answer
+without recording a failed attempt or showing a notice.
 
-Auto-restart skips hosts that are paused, updating or installing (including owed or failed installs), or have live
-background commands or previews. It does not run on previews themselves or self-hosted dev checkouts. An attempt
+Auto-restart skips hosts that are paused, updating or installing (including owed or failed installs). It does not
+run on previews themselves or self-hosted dev checkouts. An attempt
 is saved in `update-auto-restart.json` before the swap; a failed swap won't retry the same HEAD and installed
 lockfile mtime, and recorded attempts are spaced at least 10 minutes apart. Stale extension load errors still
 trigger immediate recovery without a drain (see Status line).
