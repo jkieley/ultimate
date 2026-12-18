@@ -35,7 +35,8 @@ final class InboxApp: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNot
     private var groups: [InboxGroup]?
     private var notificationHint: String?
     private var notificationFailed = false
-    private var jumping = false
+    private var working = false
+    private var pairedWindow: ChromeController?
     private lazy var feed = InboxFeed(projectsDirectory: Self.projectsDirectory) { [weak self] groups, changes in
         self?.update(groups, changes: changes)
     }
@@ -106,6 +107,9 @@ final class InboxApp: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNot
             menu.addItem(.sectionHeader(title: notificationHint))
             if showsNotifications { menu.addItem(command("Open Notification Settings…", #selector(openSettings))) }
         }
+        let pair = command("Pair Ultimate window", #selector(pairWindow))
+        pair.isEnabled = !working
+        menu.addItem(pair)
         menu.addItem(command("Refresh", #selector(refresh), key: "r"))
         menu.addItem(command("Quit Ultimate Inbox", #selector(quit), key: "q"))
         if showsNotifications { Task { await updateNotificationSettings() } }
@@ -154,22 +158,53 @@ final class InboxApp: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNot
         Task { await jump(target) }
     }
 
-    private func jump(_ target: InboxTarget) async {
-        guard !jumping else { return }
-        jumping = true
-        defer { jumping = false }
+    @objc private func pairWindow() {
+        Task { await pair() }
+    }
+
+    private func pair() async {
+        guard !working else { return }
+        working = true
+        defer { working = false }
         do {
-            let project = try await feed.resolve(projectID: target.projectID, key: target.key, at: target.at)
-            try await Chrome.jump(port: project.port, project: project.name, key: target.key)
+            let pairing = try await Chrome.pairing()
+            let running = try await feed.verifyOrigin(port: pairing.origin.port)
+            let alert = NSAlert()
+            alert.messageText = "Pair this Ultimate window?"
+            alert.informativeText = "\(Self.title(running.project.name)) · port \(running.project.port)\nUse this tab when an item’s project isn’t open. Pairing ends when this window or Ultimate Inbox closes."
+            alert.addButton(withTitle: "Pair")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            try await feed.claimWindowPairing(running, origin: pairing.origin.url.absoluteString, digest: pairing.digest)
+            try pairing.recheck(await Chrome.pairing())
+            try feed.requireCurrent(running)
+            pairedWindow = pairing.tab.controller
+        } catch {
+            showError("Couldn’t pair the Ultimate window", error)
+        }
+    }
+
+    private func jump(_ target: InboxTarget) async {
+        guard !working else { return }
+        working = true
+        defer { working = false }
+        do {
+            let running = try await feed.resolve(projectID: target.projectID, key: target.key, at: target.at)
+            try await Chrome.jump(to: running, key: target.key, at: target.at, paired: pairedWindow, feed: feed)
             center.removeDeliveredNotifications(withIdentifiers: [target.identifier])
         } catch {
-            let alert = NSAlert()
-            alert.messageText = "Couldn’t open the Inbox item"
-            alert.informativeText = (error as? LocalizedError)?.errorDescription ?? "Refresh the Inbox and try again."
-            alert.addButton(withTitle: "OK")
-            NSApp.activate()
-            alert.runModal()
+            showError("Couldn’t open the Inbox item", error)
         }
+    }
+
+    private func showError(_ title: String, _ error: Error) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = (error as? LocalizedError)?.errorDescription ?? "Refresh the Inbox and try again."
+        alert.addButton(withTitle: "OK")
+        NSApp.activate()
+        alert.runModal()
     }
 
     @discardableResult

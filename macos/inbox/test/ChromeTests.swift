@@ -12,15 +12,14 @@ struct ChromeTests {
         ] {
             let origin = try expectOrigin(page, port: port)
             precondition(origin.url.absoluteString == expectedOrigin)
-            let url = try origin.inboxURL(key: "message:42")
+            let url = try origin.inboxURL(port: port, key: "message:42")
             precondition(url.absoluteString == "\(expectedOrigin)/?inbox=message:42")
         }
-        precondition(ChromeOrigin("http://ultimate.localhost/", port: 80)?.url.absoluteString == "http://ultimate.localhost")
-        precondition(ChromeOrigin("http://ultimate.localhost:80/", port: 80)?.url.absoluteString == "http://ultimate.localhost")
-        precondition(ChromeOrigin("https://ultimate.localhost/", port: 443) == nil)
+        precondition(ChromeOrigin("http://ultimate.localhost/")?.url.absoluteString == "http://ultimate.localhost")
+        precondition(ChromeOrigin("http://ultimate.localhost:80/")?.url.absoluteString == "http://ultimate.localhost")
+        precondition(ChromeOrigin("https://ultimate.localhost/") == nil)
 
         for other in [
-            "http://ultimate.localhost/", "http://ultimate.localhost:47470/", "http://127.0.0.1:4746/",
             "http://ultimate.localhost.evil.example:4747/", "http://other.localhost:4747/",
             "http://127.0.0.10:4747/", "http://127.0.0.1.evil.example:4747/",
             "http://example.org:4747/?next=http://ultimate.localhost:4747",
@@ -31,66 +30,142 @@ struct ChromeTests {
             "chrome://ultimate.localhost:4747/", "//ultimate.localhost:4747/",
             "http://[::2]:4747/", "http://2130706433:4747/", "http://127.0.0.1:04747/",
         ] {
-            precondition(ChromeOrigin(other, port: port) == nil, "Accepted \(other)")
+            precondition(ChromeOrigin(other) == nil, "Accepted \(other)")
         }
-        precondition(ChromeOrigin("http://localhost:0/", port: 0) == nil)
-        precondition(ChromeOrigin("http://localhost:65536/", port: 65536) == nil)
+        precondition(ChromeOrigin("http://localhost:0/") == nil)
+        precondition(ChromeOrigin("http://localhost:65536/") == nil)
 
         let key = "tool:+a b&inbox=wrong#fragment%\"\\\n🚀"
         let origin = try expectOrigin("http://ultimate.localhost:4747/", port: port)
-        let url = try origin.inboxURL(key: key)
+        let url = try origin.inboxURL(port: port, key: key)
         let parsed = URLComponents(url: url, resolvingAgainstBaseURL: false)
         precondition(parsed?.queryItems == [URLQueryItem(name: "inbox", value: key)])
         precondition(parsed?.fragment == nil && parsed?.path == "/")
         precondition(parsed?.percentEncodedQuery?.contains("%2B") == true)
         precondition(parsed?.percentEncodedQuery?.contains("+") == false)
 
-        try selection()
-        print("Chrome origin, Inbox URL and unique-window selection tests passed")
+        try jumps()
+        try pairing()
+        print("Chrome origin, Inbox URL, exact and paired-window tests passed")
     }
 
-    private static func selection() throws {
-        let port = 4747
-        let origin = try expectOrigin("http://ultimate.localhost:4747/?conversation=5", port: port)
-        let tab = ChromeCandidate(
-            pid: 100, windowID: "w1", tabID: "t1", url: "http://ultimate.localhost:4747/?conversation=5",
-            origin: origin
-        )
-        let single = try ChromeTargets.window(project: "my-app", port: port, [tab])
-        precondition(single == tab)
-        do {
-            _ = try ChromeTargets.window(project: "my-app", port: port, [])
-            preconditionFailure("A missing Chrome window was accepted")
-        } catch {
-            guard case ChromeError.noWindow(let project, let failedPort) = error else {
-                preconditionFailure("Unexpected error \(error)")
-            }
-            precondition(project == "my-app" && failedPort == port)
-            let message = (error as? LocalizedError)?.errorDescription ?? ""
-            precondition(message.contains("my-app") && message.contains("http://ultimate.localhost:4747"))
-            precondition(message.contains("then try again"))
+    private static func jumps() throws {
+        let project = Project(id: "items", name: "My App", root: "/items", port: 4747)
+        let source = tab("http://127.0.0.1:4748/?projectPort=6553#chat")
+        let pair = source.controller
+        let unrelated = tab("http://127.0.0.1:4748/", window: "regular")
+        let matching = tab("http://localhost:4747/?conversation=5", window: "exact", active: false)
+        let duplicate = tab("http://[::1]:4747/", pid: 200)
+
+        let exact = try ChromeTargets.jump(to: project, paired: pair, tabs: [source, matching])
+        precondition(exact.tab.controller == matching.controller && !exact.usesPairing)
+        expectFailure({ try ChromeTargets.jump(to: project, paired: pair, tabs: [source, matching, duplicate]) }) {
+            guard case .multipleWindows("My App", 4747, 2) = $0 else { return false }
+            return true
         }
-        let otherInstance = ChromeCandidate(
-            pid: 200, windowID: "w2", tabID: "t2", url: "http://127.0.0.1:4747/",
-            origin: try expectOrigin("http://127.0.0.1:4747/", port: port)
-        )
-        do {
-            _ = try ChromeTargets.window(project: "my-app", port: port, [tab, otherInstance])
-            preconditionFailure("Ambiguous Chrome windows were accepted")
-        } catch {
-            guard case ChromeError.multipleWindows(let project, let failedPort, let count) = error else {
-                preconditionFailure("Unexpected error \(error)")
-            }
-            precondition(project == "my-app" && failedPort == port && count == 2)
-            let message = (error as? LocalizedError)?.errorDescription ?? ""
-            precondition(message.contains("2") && message.contains("my-app") && message.contains("port 4747"))
-            precondition(message.contains("Close the extra ones"))
+        expectFailure({ try ChromeTargets.jump(to: project, paired: nil, tabs: [source, unrelated]) }) {
+            guard case .noWindow("My App", 4747) = $0 else { return false }
+            return $0.errorDescription?.contains("http://ultimate.localhost:4747") == true
         }
 
+        let reused = try ChromeTargets.jump(to: project, paired: pair, tabs: [source, unrelated])
+        precondition(reused.tab.controller == source.controller && reused.usesPairing)
+        let url = try reused.origin.inboxURL(port: project.port, key: "message:42")
+        precondition(url.absoluteString == "http://127.0.0.1:4747/?inbox=message:42")
+        try ChromeTargets.recheck(reused, to: project, paired: pair, tabs: [source, unrelated])
+        expectFailure({ try ChromeTargets.recheck(reused, to: project, paired: pair, tabs: [source, matching]) }) {
+            guard case .tabChanged = $0 else { return false }
+            return true
+        }
+        expectFailure({ try ChromeTargets.recheck(reused, to: project, paired: pair, tabs: [source, matching, duplicate]) }) {
+            guard case .multipleWindows = $0 else { return false }
+            return true
+        }
+
+        for stale in [
+            tab(source.url, launch: 200),
+            tab(source.url, window: "replacement"),
+            tab(source.url, id: "replacement"),
+            tab(source.url, active: false),
+            tab("https://127.0.0.1:4748/"),
+            tab("http://127.0.0.1:4748@evil.example/"),
+        ] {
+            expectFailure({ try ChromeTargets.jump(to: project, paired: pair, tabs: [stale, unrelated]) }) {
+                guard case .pairedTabUnavailable = $0 else { return false }
+                return true
+            }
+        }
+
+        let original = tab("http://127.0.0.1:4748/?label=caf\u{e9}")
+        let changed = tab("http://127.0.0.1:4748/?label=cafe\u{301}")
+        precondition(original.url == changed.url)
+        let sameTab = try ChromeTargets.jump(to: project, paired: pair, tabs: [original])
+        expectFailure({ try ChromeTargets.recheck(sameTab, to: project, paired: pair, tabs: [changed]) }) {
+            guard case .tabChanged = $0 else { return false }
+            return true
+        }
+    }
+
+    private static func pairing() throws {
+        let marker = "#ultimate-inbox-pair=0123456789abcdef0123456789abcdef0123456789abcdef"
+        let marked = tab("http://ultimate.localhost:4748/?conversation=5" + marker)
+        let ordinary = tab("http://ultimate.localhost:4748/", window: "other")
+        let candidate = try ChromeTargets.pairing([marked, ordinary])
+        precondition(candidate.tab.controller == marked.controller)
+        precondition(candidate.origin.url.absoluteString == "http://ultimate.localhost:4748")
+        precondition(candidate.digest == "34c26e154bab5ff544f29f8747a691d0fedd3b8a51655f27d0f585b1b2753970")
+        try candidate.recheck(ChromeTargets.pairing([marked, ordinary]))
+
+        for duplicate in [tab(marked.url, pid: 200), tab("https://example.org/" + marker, window: "other")] {
+            expectFailure({ try ChromeTargets.pairing([marked, duplicate]) }) {
+                guard case .multipleMarkers = $0 else { return false }
+                return true
+            }
+        }
+        for invalid in [
+            ordinary, tab(marked.url, active: false), tab("https://localhost:4748/" + marker),
+            tab(marked.url + "0"), tab(marked.url.replacingOccurrences(of: "abcdef", with: "ABCDEF")),
+            tab(marked.url.replacingOccurrences(of: "=0", with: "=%30")),
+        ] {
+            expectFailure({ try ChromeTargets.pairing([invalid]) }) {
+                guard case .noMarker = $0 else { return false }
+                return true
+            }
+        }
+        for moved in [tab(marked.url, launch: 200), tab("http://ultimate.localhost:4748/" + marker)] {
+            expectFailure({ try candidate.recheck(ChromeTargets.pairing([moved])) }) {
+                guard case .tabChanged = $0 else { return false }
+                return true
+            }
+        }
+    }
+
+    private static func tab(
+        _ page: String, pid: pid_t = 100, launch: TimeInterval = 100, window: String = "w", id: String = "t",
+        active: Bool = true
+    ) -> ChromeTab {
+        ChromeTab(
+            controller: ChromeController(
+                process: ChromeProcess(pid: pid, launchedAt: Date(timeIntervalSince1970: launch)),
+                windowID: window, tabID: id
+            ),
+            url: page, isActive: active
+        )
+    }
+
+    private static func expectFailure<T>(_ operation: () throws -> T, _ expected: (ChromeError) -> Bool) {
+        do {
+            _ = try operation()
+            preconditionFailure("Chrome accepted an unsafe target")
+        } catch let error as ChromeError {
+            precondition(expected(error), "Unexpected error: \(error)")
+        } catch {
+            preconditionFailure("Unexpected error: \(error)")
+        }
     }
 
     private static func expectOrigin(_ page: String, port: Int) throws -> ChromeOrigin {
-        guard let origin = ChromeOrigin(page, port: port) else { throw UnexpectedOrigin(page: page) }
+        guard let origin = ChromeOrigin(page), origin.port == port else { throw UnexpectedOrigin(page: page) }
         return origin
     }
 }

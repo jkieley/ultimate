@@ -12,7 +12,7 @@ if [[ $1 == --test ]]; then
   test_dir=$(mktemp -d)
   trap 'rm -rf "$test_dir"' EXIT
   for suite in Feed Chrome; do
-    xcrun swiftc "${swift_flags[@]}" "$suite.swift" "test/${suite}Tests.swift" -o "$test_dir/$suite"
+    xcrun swiftc "${swift_flags[@]}" Feed.swift Chrome.swift "test/${suite}Tests.swift" -o "$test_dir/$suite"
     "$test_dir/$suite"
   done
   exit
