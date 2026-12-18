@@ -40,6 +40,23 @@ export const WaitingAction = actionRef<
   }
 >('inbox', 'waiting')
 
+/** A short-lived deep link for the focused installed app on the root conversation. */
+export const InstalledOpenDoc = docRef<{
+  request?: { nonce: string; key: string; origin: string; expiresAt: number }
+}>('inbox.open-installed')
+
+/** `{ projectRoot, origin, key }` → `{ opened }`: hand a local Inbox link to its focused installed app. */
+export const OpenInstalledAction = actionRef<
+  { projectRoot: string; origin: string; key: string },
+  { opened: boolean }
+>('inbox', 'open-installed')
+
+/** `{ nonce, origin }` → true once, if the installed app claims the matching link before it expires. */
+export const ClaimInstalledAction = actionRef<{ nonce: string; origin: string }, boolean>(
+  'inbox',
+  'claim-installed',
+)
+
 /**
  * A run failed and was reported; the inbox keeps it as a failure item. `owner` is 'user' when no agent was told of
  * it (@ultimate's own failed run), else 'ultimate'. Emit it in the commit that records the report.

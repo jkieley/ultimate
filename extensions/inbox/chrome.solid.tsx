@@ -1,13 +1,17 @@
 import { Check, ChevronRight, Inbox } from '@lucide/solid'
-import { For, Show, onSettled } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { Button } from '@/components/ui/button.solid.tsx'
 import {
   api,
   cn,
+  errorMessage,
   formatAgo,
   formatTime,
+  notify,
+  ROOT,
   showSurface,
   switchConversation,
+  useDocOf,
   useEvent,
   useNow,
   useUiState,
@@ -26,6 +30,7 @@ import {
   keyOf,
 } from './items.shared.ts'
 import type { Anchor, Answered, Filter, Selection } from './items.shared.ts'
+import { ClaimInstalledAction, InstalledOpenDoc } from './refs.ts'
 
 const emptyWords: Record<Filter, string> = {
   all: 'Nothing waits on you',
@@ -164,5 +169,45 @@ export function LinkOverlay(props: { entries: readonly Anchor[] }) {
     history.replaceState(history.state, '', url)
     writingAs('app', () => open(key))
   })
+  if (matchMedia('(display-mode: standalone)').matches) {
+    const handoff = useDocOf(() => ROOT, InstalledOpenDoc)
+    const [focused, setFocused] = createSignal(document.hasFocus())
+    const lifetime = new AbortController()
+    const { signal } = lifetime
+    onCleanup(() => lifetime.abort())
+    onSettled(() => {
+      const readFocus = () => setFocused(document.hasFocus())
+      window.addEventListener('focus', readFocus, { signal })
+      window.addEventListener('blur', readFocus, { signal })
+      readFocus()
+    })
+
+    let attempted: string | undefined
+    createEffect(
+      () => {
+        const request = handoff()?.request
+        if (!focused() || request?.origin !== location.origin) return undefined
+        const { nonce, origin, key, expiresAt } = request
+        return { nonce, origin, key, expiresAt }
+      },
+      (request) => {
+        if (!request || !document.hasFocus()) return
+        const { nonce, origin, key, expiresAt } = request
+        if (attempted === nonce || expiresAt <= Date.now()) return
+        attempted = nonce
+        const claim = writingAs('app', () =>
+          api.action(ClaimInstalledAction, { nonce, origin }, { signal }),
+        )
+        void claim.then(
+          (accepted) => {
+            if (accepted && !signal.aborted) writingAs('app', () => open(key))
+          },
+          (error: unknown) => {
+            if (!signal.aborted) notify({ level: 'error', message: errorMessage(error) })
+          },
+        )
+      },
+    )
+  }
   return null
 }
