@@ -8,7 +8,7 @@ root `AGENTS.md` explains reloads and durability. Local imported modules reload 
 the previous version installed. Besides the extension it may export `docs` ([documents](documents.md)), `actions`
 and `pollActions` ([actions](actions.md)), `traceSealed` (its calls keep no arguments, results or error
 messages in the [call trace](introspection.md)), `secrets` ([secrets](places.md#secrets)),
-`reloadOnSettings` (below) and `order`.
+`reloadOnSettings`, `reloadOnAgents` (below) and `order`.
 
 ## Order and prompt sections
 
@@ -62,6 +62,6 @@ Server factories receive exactly these `ExtensionHost` fields (import its type o
 
 Facet-registered `onOpen` and `onClose` callbacks are facet-scoped: they end on reload, disable, or unload. An `onOpen` registered after installation while the harness is already open runs immediately. Cleanup failures produce notices and do not stop the remaining facet cleanups. Callbacks registered synchronously inside a `resource()` factory are process-scoped and survive reloads until server shutdown. Process-scoped cleanups settle independently; failures produce notices without preventing core shutdown.
 
-A server facet can export `reloadOnSettings = true` to reinstall on live settings changes even when its enablement is unchanged. Its scoped lifecycle callbacks and access registrations are cleaned up before its replacement opens.
+A server facet can export `reloadOnSettings = true` to reinstall on live settings changes even when its enablement is unchanged. `reloadOnAgents = true` does the same when discoverable agent or skill files change. Scoped lifecycle callbacks and access registrations are cleaned up before the replacement opens.
 
 Type imports from `server/` are fine. Runtime imports need a host capability or a visible lint exception.

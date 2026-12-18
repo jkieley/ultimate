@@ -212,6 +212,10 @@ reads their conversations, messages their @ultimate and watches their status; fo
 @ultimate checks the other projects and starts work in them. That is why every project gets its own process and
 state home instead of one server for all of them.
 
+On one machine, open projects share personal settings and the model catalog. Trusted project overrides still win in
+that project. A verified core landing also updates running supervisors using the exact same Ultimate checkout, once
+each can restart safely. Private previews keep their own settings and catalog.
+
 The building blocks that make it possible:
 
 - **Finding each other:** on one machine, every running instance shows up with its URL in `ultimate.projects()`
