@@ -26,6 +26,7 @@ export type ProjectFrameMessage =
   | { projectView: 'loading' }
   | { projectView: 'parked-focus' }
   | { projectView: 'disable' }
+  | { projectView: 'unavailable' }
   | { projectView: 'active'; active: boolean }
   | { projectView: 'switch'; url: string }
   | { projectView: 'title'; title: string }
@@ -45,6 +46,7 @@ export function projectFrameMessage(value: unknown): ProjectFrameMessage | undef
       case 'loading':
       case 'parked-focus':
       case 'disable':
+      case 'unavailable':
         return { projectView }
     }
   }

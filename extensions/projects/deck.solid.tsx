@@ -18,6 +18,7 @@ import {
   prettyName,
   ROOT,
   setPageActive,
+  standaloneProjectHref,
   useAction,
   useCommandsContribution,
   useConnection,
@@ -82,6 +83,14 @@ function ResidentView(props: { projects: readonly RunningProject[] }) {
     parentKnown() && parentOrigin
       ? [
           {
+            id: 'projects.open-direct',
+            title: 'Open this project in its own tab',
+            group: 'Projects',
+            run: () => {
+              window.open(standaloneProjectHref(), '_blank', 'noopener')
+            },
+          },
+          {
             id: 'projects.keep-ready',
             title: 'Stop keeping projects ready in this window',
             group: 'Projects',
@@ -106,6 +115,13 @@ function ResidentView(props: { projects: readonly RunningProject[] }) {
         } else unpark ??= parkBody()
         setPageActive(message.active)
         openProject(undefined)
+      } else if (message?.projectView === 'unavailable') {
+        openProject(undefined)
+        notify({
+          level: 'warning',
+          message:
+            'This project is not in the running list yet. Open it from the rail when it appears.',
+        })
       }
     }
     window.addEventListener('message', receive)
@@ -349,8 +365,13 @@ function HostDeck(props: DeckProps) {
             void props
               .refreshProjects()
               .then(() => {
-                if (active === from && selectionVersion === version && frames.get(from) === frame)
-                  projectSwitch(message.url, true)
+                if (
+                  active === from &&
+                  selectionVersion === version &&
+                  frames.get(from) === frame &&
+                  !projectSwitch(message.url, true)
+                )
+                  post(frame.element.contentWindow, from, { projectView: 'unavailable' })
               })
               .catch((error: unknown) => notify({ level: 'error', message: String(error) }))
           }
@@ -366,6 +387,7 @@ function HostDeck(props: DeckProps) {
             (frames.get(active)?.element ?? deck).focus({ preventScroll: true })
           return
         case 'active':
+        case 'unavailable':
           return
       }
     }
