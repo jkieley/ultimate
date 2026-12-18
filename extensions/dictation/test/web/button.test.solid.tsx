@@ -208,7 +208,7 @@ it('opens the resident project’s current view in its own tab without reading m
   const container = await mount(7, { available: true })
   const link = container.querySelector('a')!
   expect(link.textContent?.trim()).toBe('Open project in its own tab to dictate')
-  expect(link.href).toBe(`${location.origin}/?conversation=7`)
+  expect(link.href).toBe(`${location.origin}/?conversation=7&projectStandalone=`)
   expect(link.target).toBe('_blank')
   expect(link.rel).toBe('noopener')
   expect(container.querySelector('button[data-voice]')).toBeNull()
@@ -219,7 +219,7 @@ it('opens the resident project’s current view in its own tab without reading m
     '/?shell&projectView=https%3A%2F%2Fparent.test&conversation=8#here',
   )
   await showConversation(8)
-  expect(link.href).toBe(`${location.origin}/?conversation=8#here`)
+  expect(link.href).toBe(`${location.origin}/?conversation=8&projectStandalone=#here`)
   expect(harness.readStatus).not.toHaveBeenCalled()
   expect(getUserMedia).not.toHaveBeenCalled()
 })

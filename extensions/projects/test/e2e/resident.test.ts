@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux'
 import { chromium } from 'playwright-core'
+import type { Page, Route } from 'playwright-core'
 import { expect, it } from 'vitest'
 import { projectHome } from '../../../../lib/project-paths.ts'
 import { context } from '../../../../server/harness.ts'
@@ -11,7 +12,7 @@ import { post, prebuiltServer, temp } from '../../../../test/helpers.ts'
 
 const newPage = browserPages(chromium)
 
-it('switches between live projects in one document and keeps their drafts separate', async ({
+it('preloads live projects without input, switches in one document, and opens a standalone view on request', async ({
   onTestFinished,
 }) => {
   const userHome = await temp('ultimate-project-resident-')
@@ -54,6 +55,14 @@ it('switches between live projects in one document and keeps their drafts separa
 
   const page = await newPage({ viewport: { width: 1280, height: 900 } })
   const aUrl = `${a.url}/?conversation=${a.id}`
+  const preload = Promise.withResolvers<Route>()
+  await page.route(
+    `${b.url}/?conversation=&shell=&projectView=*`,
+    (route) => preload.resolve(route),
+    {
+      times: 1,
+    },
+  )
   await page.goto(aUrl)
   expect(page.url()).toBe(aUrl)
   const aApp = page.locator('#app')
@@ -68,13 +77,15 @@ it('switches between live projects in one document and keeps their drafts separa
   }
 
   const resident = 'iframe[data-resident-project]'
-  expect(await page.locator(resident).count()).toBe(0)
-  await page.getByRole('button', { name: 'Command palette' }).click()
-  const search = page.getByRole('combobox', { name: 'Search commands' })
-  await search.fill('Keep projects ready in this window')
-  await search.press('Enter')
-  await page.locator(`${resident}[inert][data-resident-ready]`).waitFor({ state: 'attached' })
-  expect(await page.locator(resident).count()).toBe(1)
+  const preloading = await preload.promise
+  expect(preloading.request().isNavigationRequest()).toBe(true)
+  await page.locator(`${resident}[inert]`).waitFor({ state: 'attached' })
+  await bLink.click()
+  await sameMainDocument()
+  await aApp.getByText(a.reply, { exact: true }).waitFor()
+  expect(await page.locator(`${resident}[data-resident-ready]`).count()).toBe(0)
+  await preloading.continue()
+  await page.locator(`${resident}:not([inert])[data-resident-ready]`).waitFor()
   const peer = (await (await page.locator(resident).elementHandle()).contentFrame())!
   expect(new URL(peer.url()).origin).toBe(b.url)
   const peerDocument = await peer.evaluateHandle(() => document)
@@ -112,7 +123,6 @@ it('switches between live projects in one document and keeps their drafts separa
     expect(await aApp.getByText(b.reply, { exact: true }).count()).toBe(0)
   }
 
-  await bLink.click()
   await showB()
   const draft = 'Unsent draft for beta.'
   await bEditor.pressSequentially(draft)
@@ -135,6 +145,34 @@ it('switches between live projects in one document and keeps their drafts separa
   expect(await peer.evaluate((initial) => document === initial, peerDocument)).toBe(true)
   expect(await bEditor.inputValue()).toBe(draft)
 
+  const command = async (inPage: Page | typeof peer, title: string) => {
+    await inPage.getByRole('button', { name: 'Command palette' }).click()
+    const search = inPage.getByRole('combobox', { name: 'Search commands' })
+    await search.fill(title)
+    await search.press('Enter')
+  }
+  const opening = page.waitForEvent('popup')
+  await command(peer, 'Open this project in its own tab')
+  const standalone = await opening
+  expect(new URL(standalone.url()).origin).toBe(b.url)
+  await standalone.getByText(b.reply, { exact: true }).waitFor()
+  const standaloneLink = standalone.locator(railLink(a.name))
+  await standaloneLink.waitFor()
+  expect(await standalone.locator(resident).count()).toBe(0)
+  await standalone.close()
+
   await page.goBack()
   await showA()
+  await bLink.click()
+  await showB()
+  await command(peer, 'Stop keeping projects ready in this window')
+  await page.waitForURL(`${b.url}/**`)
+  await page.getByText(b.reply, { exact: true }).waitFor()
+  const backToA = page.locator(railLink(a.name))
+  await backToA.waitFor()
+  expect(await page.locator(resident).count()).toBe(0)
+  await backToA.click()
+  await page.waitForURL(`${a.url}/**`)
+  await page.getByText(a.reply, { exact: true }).waitFor()
+  expect(await page.locator(resident).count()).toBe(0)
 })

@@ -155,8 +155,6 @@ beforeEach(async () => {
 })
 afterEach(() => {
   setVisibility('hidden')
-  Reflect.deleteProperty(HTMLScriptElement, 'supports')
-  Reflect.deleteProperty(document, 'prerendering')
   store.stop()
 })
 
@@ -190,10 +188,14 @@ it('lists projects by name, leaves the current project unfocusable, and an agent
       ['ultimate', null, 'Ultimate · :4747 · working · this tab'],
       [
         'ultimate-eval',
-        'http://localhost:4748/?conversation=',
+        'http://localhost:4748/?conversation=&projectStandalone=',
         'Ultimate Eval · :4748 · 2 for you',
       ],
-      ['my-app', 'http://localhost:4750/?conversation=', 'My App · owner/my-app · :4750'],
+      [
+        'my-app',
+        'http://localhost:4750/?conversation=&projectStandalone=',
+        'My App · owner/my-app · :4750',
+      ],
     ],
   )
   const currentRow = container.querySelector<HTMLButtonElement>('button[aria-current="page"]')!
@@ -453,8 +455,11 @@ it('groups other machines under their label, links them to their tailnet address
   const rows = [...container.querySelectorAll<HTMLElement>('[data-project]')]
   expect(rows.map((row) => [row.getAttribute('href'), row.ariaLabel])).toEqual([
     [null, 'Ultimate · :4747 · working · this tab'],
-    ['http://localhost:4748/?conversation=', 'Ultimate Eval · :4748 · 2 for you'],
-    ['http://localhost:4750/?conversation=', 'My App · owner/my-app · :4750'],
+    [
+      'http://localhost:4748/?conversation=&projectStandalone=',
+      'Ultimate Eval · :4748 · 2 for you',
+    ],
+    ['http://localhost:4750/?conversation=&projectStandalone=', 'My App · owner/my-app · :4750'],
     ['https://laptop.tail1234.ts.net:4747/?conversation=', 'My App · laptop · :4747 · working'],
     ['https://tower.tail1234.ts.net:4748/?conversation=', 'Game · :4748 · offline'],
   ])
@@ -554,21 +559,9 @@ it('rings a tile amber while a question waits, even while it works, and glows on
   expect(swatch().className).not.toContain('animate-glow')
 })
 
-function emulatePrerender() {
-  Object.defineProperty(HTMLScriptElement, 'supports', { configurable: true, value: () => true })
-  Object.defineProperty(document, 'prerendering', { configurable: true, value: false })
-}
-
-it('warms a rail link only after deliberate pointer intent and preserves native modified clicks', async () => {
-  emulatePrerender()
+it('lets modified clicks open the actual project in a separate tab', async () => {
   const container = await mount()
-  const row = container.querySelector<HTMLElement>('[data-project="ultimate-eval"]')!
-  const rules = () => document.querySelector('script[type="speculationrules"]')
-  row.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))
-  await advance(149)
-  expect(rules()).toBeNull()
-  await advance(1)
-  expect(rules()?.textContent).toContain(row.getAttribute('href'))
+  const row = container.querySelector<HTMLAnchorElement>('[data-project="ultimate-eval"]')!
   const click = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })
   row.addEventListener(
     'click',
@@ -579,49 +572,4 @@ it('warms a rail link only after deliberate pointer intent and preserves native 
     { once: true },
   )
   row.dispatchEvent(click)
-  row.dispatchEvent(new PointerEvent('pointerleave'))
-  expect(rules()).toBeNull()
-})
-
-it('does not warm the default picker highlight, but warms keyboard highlight and explicit search, then clears on close', async () => {
-  emulatePrerender()
-  resize(false)
-  const container = renderSolid(() => (
-    <>
-      <PhoneButton />
-      <Picker />
-    </>
-  ))
-  await advance(100)
-  container.querySelector<HTMLButtonElement>('[aria-label="Open project picker"]')!.click()
-  await advance(200)
-  const input = document.querySelector<HTMLInputElement>('[aria-label="Search projects"]')!
-  const rules = () => document.querySelector('script[type="speculationrules"]')
-  expect(rules()).toBeNull()
-  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
-  await advance(1)
-  expect(rules()?.textContent).toContain('http://localhost:4750/?conversation=')
-  input.setRangeText('eval')
-  input.dispatchEvent(
-    new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'eval' }),
-  )
-  await advance(1)
-  expect(rules()?.textContent).toContain('http://localhost:4748/?conversation=')
-  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-  await advance(1)
-  expect(rules()).toBeNull()
-  container.querySelector<HTMLButtonElement>('[aria-label="Open project picker"]')!.click()
-  await advance(100)
-  const reopened = document.querySelector<HTMLInputElement>('[aria-label="Search projects"]')!
-  reopened.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
-  await advance(1)
-  expect(rules()).not.toBeNull()
-  const open = vi.spyOn(window, 'open').mockImplementation(() => null)
-  reopened.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }),
-  )
-  await advance(1)
-  expect(open).toHaveBeenCalledWith('http://localhost:4750/?conversation=', '_blank', 'noopener')
-  expect(rules()).toBeNull()
-  open.mockRestore()
 })

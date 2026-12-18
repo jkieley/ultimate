@@ -1,15 +1,5 @@
 import { Pin, PinOff } from '@lucide/solid'
-import {
-  action,
-  createEffect,
-  createMemo,
-  createOptimistic,
-  createSignal,
-  For,
-  onCleanup,
-  onSettled,
-  Show,
-} from 'solid-js'
+import { action, createMemo, createOptimistic, createSignal, For, onSettled, Show } from 'solid-js'
 import type { ComponentProps } from 'solid-js'
 import { Button } from '@/components/ui/button.solid.tsx'
 import { Toggle } from '@/components/ui/toggle.solid.tsx'
@@ -30,14 +20,18 @@ import {
 import { debounce } from '../../lib/timers.shared.ts'
 import { ProjectSwatch, RepoLabel, stemOf } from '../sidebar/ui.solid.tsx'
 import { shownPort, target } from './links.web.ts'
-import { hasResidentSwitch, switchResidentProject } from './navigation.web.ts'
-import { projectWarming, warmingTarget } from './warming.web.ts'
 import { calmLine, problemLine } from './stats.web.ts'
 import { ListAction, PinAction } from './refs.ts'
 import type { RunningProject } from './refs.ts'
-import { opening, openProject as open, RailEnd, RailKeepOpen, RowActions } from './ui.solid.tsx'
-
-export { open }
+import {
+  directProjectHref,
+  navigateProject,
+  opening,
+  openProject,
+  RailEnd,
+  RailKeepOpen,
+  RowActions,
+} from './ui.solid.tsx'
 
 const SHARED_PIN_POLL_MS = 30_000
 const HOVER_DELAY_MS = 150
@@ -52,7 +46,7 @@ const statusLineAlignedFooter =
 
 export function OpeningBar() {
   onSettled(() => {
-    const clear = () => open(undefined)
+    const clear = () => openProject(undefined)
     window.addEventListener('pageshow', clear)
     return () => window.removeEventListener('pageshow', clear)
   })
@@ -359,12 +353,6 @@ function Row(props: {
   gap: boolean
   family: readonly string[]
 }) {
-  const intent = {}
-  const warmHref = createMemo(() => warmingTarget(props.project, location))
-  onCleanup(() => projectWarming.leave(intent))
-  createEffect(warmHref, () => {
-    projectWarming.leave(intent)
-  })
   const here = () => props.project.current
   const pending = () => opening() === props.project.url
   const busy = () => (props.project.busy ?? 0) > 0
@@ -407,20 +395,11 @@ function Row(props: {
       )}
       data-project={props.project.name}
       disabled={!href()}
-      onPointerEnter={(event) => {
-        if (event.pointerType !== 'touch' && !hasResidentSwitch())
-          projectWarming.intent(intent, warmHref())
-      }}
-      onPointerLeave={() => projectWarming.leave(intent)}
       onClick={(event) => {
         const link = href()
         if (link && opensHere(event)) {
-          if (switchResidentProject(props.project.url)) {
-            event.preventDefault()
-            return
-          }
-          projectWarming.navigate(link)
-          open(props.project.url)
+          event.preventDefault()
+          navigateProject(props.project.url, link)
         }
       }}
       render={render}
@@ -550,7 +529,7 @@ function Row(props: {
       <Show when={href()} fallback={control()}>
         {(link) =>
           control((anchor) => (
-            <a {...anchor} href={link()}>
+            <a {...anchor} href={directProjectHref(link())}>
               {anchor.children}
             </a>
           ))

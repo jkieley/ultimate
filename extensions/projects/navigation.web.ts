@@ -7,5 +7,4 @@ export function installResidentSwitch(run: (url: string) => boolean) {
   }
 }
 
-export const hasResidentSwitch = () => residentSwitch !== undefined
 export const switchResidentProject = (url: string) => residentSwitch?.(url) ?? false

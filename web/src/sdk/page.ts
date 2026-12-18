@@ -14,10 +14,13 @@ export function useExternal<T>(get: () => T, subscribe: (notify: () => void) => 
 export const residentProjectView =
   window.top !== window && new URLSearchParams(location.search).has('projectView')
 
-export function standaloneProjectHref() {
-  const url = new URL(location.href)
+export const standaloneProjectParam = 'projectStandalone'
+
+export function standaloneProjectHref(href: string = location.href) {
+  const url = new URL(href)
   url.searchParams.delete('shell')
   url.searchParams.delete('projectView')
+  url.searchParams.set(standaloneProjectParam, '')
   return url.href
 }
 

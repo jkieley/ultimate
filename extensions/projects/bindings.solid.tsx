@@ -13,8 +13,8 @@ import {
 import { useProjectAccent } from './accent.solid.tsx'
 import { ProjectDeck } from './deck.solid.tsx'
 import { projectJumps } from './jumps.web.ts'
-import { navigateProject } from './picker.solid.tsx'
 import { ListAction } from './refs.ts'
+import { navigateProject } from './ui.solid.tsx'
 
 const DESKTOP_PROJECTS_POLL_MS = 4_000
 const PHONE_PROJECTS_POLL_MS = 30_000

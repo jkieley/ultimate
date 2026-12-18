@@ -48,7 +48,7 @@ export function VoiceButton(props: DictationProps) {
 }
 
 function StandaloneDictationLink() {
-  const href = useStore(standaloneProjectHref)
+  const href = useStore(() => standaloneProjectHref())
   return (
     <a
       class={cn(

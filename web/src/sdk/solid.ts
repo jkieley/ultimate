@@ -174,6 +174,7 @@ export {
   residentProjectView,
   setPageActive,
   standaloneProjectHref,
+  standaloneProjectParam,
   useConversationWidth,
   useExternal,
   usePageActive,

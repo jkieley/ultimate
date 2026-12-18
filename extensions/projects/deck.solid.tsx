@@ -2,7 +2,6 @@ import { Portal } from '@solidjs/web'
 import {
   createEffect,
   createMemo,
-  createRoot,
   createSignal,
   For,
   Match,
@@ -19,6 +18,7 @@ import {
   ROOT,
   setPageActive,
   standaloneProjectHref,
+  standaloneProjectParam,
   useAction,
   useCommandsContribution,
   useConnection,
@@ -42,20 +42,6 @@ const params = new URLSearchParams(location.search)
 const parentOrigin = window.parent !== window ? params.get('projectView') : null
 const viewKey = 'projectPort'
 const pathKey = 'projectPath'
-const preferenceKey = 'ultimate.keep-projects-ready'
-const [enabled, setEnabled] = createRoot(() =>
-  createSignal(sessionStorage.getItem(preferenceKey) === '1'),
-)
-
-function rememberEnabled(keep: boolean) {
-  if (keep) sessionStorage.setItem(preferenceKey, '1')
-  else sessionStorage.removeItem(preferenceKey)
-}
-
-function setKeepProjects(keep: boolean) {
-  rememberEnabled(keep)
-  setEnabled(keep)
-}
 
 function post(to: Window | null, origin: string, message: ProjectFrameMessage) {
   to?.postMessage(message, origin)
@@ -377,10 +363,10 @@ function HostDeck(props: DeckProps) {
           }
           return
         case 'disable':
-          if (active === event.origin) {
-            rememberEnabled(false)
-            location.assign(new URL(frame.path ?? '/?conversation=', active).href)
-          }
+          if (active === event.origin)
+            location.assign(
+              standaloneProjectHref(new URL(frame.path ?? '/?conversation=', active).href),
+            )
           return
         case 'parked-focus':
           if (active !== event.origin && document.activeElement === frame.element)
@@ -438,6 +424,7 @@ function HostDeck(props: DeckProps) {
 }
 
 function ResidentHost(props: DeckProps) {
+  const [enabled, setEnabled] = createSignal(!params.has(standaloneProjectParam))
   const viewport = useViewport()
   const otherRail = useAnotherRail()
   const visible = useTabVisible()
@@ -464,8 +451,9 @@ function ResidentHost(props: DeckProps) {
       .find((candidate) => new URL(candidate).port === port)
     const saved = url.searchParams.get(pathKey)
     if (origin && origin !== location.origin) {
+      const href = new URL((saved && projectFramePath(saved)) || '/?conversation=', origin).href
       location.replace(
-        new URL((saved && projectFramePath(saved)) || '/?conversation=', origin).href,
+        url.searchParams.has(standaloneProjectParam) ? standaloneProjectHref(href) : href,
       )
       return
     }
@@ -474,7 +462,7 @@ function ResidentHost(props: DeckProps) {
     history.replaceState(history.state, '', url)
     if (!origin) notify({ level: 'warning', message: 'That project is not running.' })
   }
-  const residentEnabled = () => enabled() && (deckReady() || viewport() !== 'phone')
+  const residentEnabled = () => enabled() && eligible() && (deckReady() || viewport() !== 'phone')
   createEffect(
     () => !residentEnabled() && props.projects,
     (projects) => {
@@ -497,7 +485,13 @@ function ResidentHost(props: DeckProps) {
               ? 'Stop keeping projects ready in this window'
               : 'Keep projects ready in this window',
             group: 'Projects',
-            run: () => setKeepProjects(!enabled()),
+            run: () => {
+              const url = new URL(location.href)
+              if (enabled()) url.searchParams.set(standaloneProjectParam, '')
+              else url.searchParams.delete(standaloneProjectParam)
+              history.replaceState(history.state, '', url)
+              setEnabled(!enabled())
+            },
           },
         ]
       : [],
