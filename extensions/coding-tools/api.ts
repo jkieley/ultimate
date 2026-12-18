@@ -9,7 +9,8 @@ export const tier = 'core'
 
 /**
  * On the root: the background groups each conversation started that still run, by conversation → group names. A
- * group leaves when it ends, when its conversation or an owner concludes, or when the process that started it exits.
+ * group leaves when it ends, when its conversation or an owner concludes, or when its process exits (a planned core
+ * swap hands still-running groups to the next core; a crash or ordinary restart stops them).
  */
 export const BackgroundGroups = defineDoc<{ started: Record<string, string[]> }>({
   kind: BackgroundGroupsDoc.kind,

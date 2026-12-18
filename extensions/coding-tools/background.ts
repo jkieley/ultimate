@@ -5,8 +5,15 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { isMissing, inProcess } from '../../lib/errors.shared.ts'
-import { readPidFile, spawnGroup, stopGroup, sweepPidFiles } from '../../lib/process-group.ts'
+import { ignoring, isMissing, inProcess } from '../../lib/errors.shared.ts'
+import {
+  groupAlive,
+  pidOwnedByFile,
+  readPidFile,
+  spawnGroup,
+  stopGroup,
+  sweepPidFiles,
+} from '../../lib/process-group.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { BackgroundGroups } from './api.ts'
 
@@ -80,6 +87,27 @@ export async function startBackground(
   }
 }
 
+export const startedPidFile = (home: string, { conversation, name }: Started) =>
+  join(conversationGroups(home, String(conversation)), `${name}.pid`)
+
+export async function recordedStarted(home: string, started: Started): Promise<Swept | undefined> {
+  const directory = conversationGroups(home, String(started.conversation))
+  const pidFile = startedPidFile(home, started)
+  const pgid = await readPidFile(pidFile)
+  if (!pgid || !(await pidOwnedByFile(pidFile, pgid)) || !groupAlive(pgid)) return undefined
+  const command = await readFile(join(directory, `${started.name}.cmd`), 'utf8').catch(
+    ignoring(isMissing),
+  )
+  if (command === undefined) return undefined
+  return {
+    conversation: started.conversation,
+    name: started.name,
+    pgid,
+    command,
+    log: join(directory, `${started.name}.log`),
+  }
+}
+
 export async function recordStarted(tx: Tx, { conversation, name }: Started) {
   const { started } = await tx.doc(BackgroundGroups, ROOT_CONVERSATION_ID)
   started[conversation] = [...(started[conversation] ?? []), name]
@@ -106,7 +134,7 @@ export async function takeStarted(tx: Tx, conversations: ConversationId[]) {
 
 export async function stopStarted(home: string, taken: Started[]) {
   for (const { conversation, name } of taken) {
-    const pidFile = join(conversationGroups(home, String(conversation)), `${name}.pid`)
+    const pidFile = startedPidFile(home, { conversation, name })
     const pid = await readPidFile(pidFile)
     if (pid) await stopGroup(pid, { pidFile })
     for (const file of [`${name}.log`, `${name}.cmd`])

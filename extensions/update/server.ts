@@ -26,11 +26,9 @@ import { fastForward, Refusal } from '../../lib/fast-forward.ts'
 import type { Git, Standing } from '../../lib/fast-forward.ts'
 import { githubRepo } from '../../lib/project-identity.ts'
 import { readSettings, updateSettings, userSettingsPath } from '../../lib/settings.ts'
-import { BackgroundGroups } from '../coding-tools/api.ts'
 import { Answered, ConversationsApi } from '../conversations/api.ts'
 import { SubagentsApi } from '../subagents/api.ts'
 import { LandingRestartGate, WorkspacesApi } from '../workspaces/api.ts'
-import { InstanceApi } from '../instance/api.ts'
 import { PauseApi } from '../pause/api.ts'
 import {
   cloneState,
@@ -204,16 +202,7 @@ function restartBlocked(host: ExtensionHost) {
 export async function canAutoRestart(host: ExtensionHost): Promise<boolean> {
   if (sharesHostCloneAsPreview() || (await isSelfHostedClone(host))) return false
   const blocked = () => restartBlocked(host) || reloadSharedState(host).failed
-  if (blocked() || (await installOwed(host.ultimateRoot))) return false
-  const [groups, previews] = await Promise.all([
-    host.harness().snapshot(BackgroundGroups, ROOT_CONVERSATION_ID, context),
-    host.want(InstanceApi)?.running(),
-  ])
-  return (
-    !blocked() &&
-    !Object.values(groups?.started ?? {}).some((ids) => ids.length > 0) &&
-    !previews?.length
-  )
+  return !blocked() && !(await installOwed(host.ultimateRoot))
 }
 
 type RestartAttempt = { at: number; key?: string }
@@ -223,7 +212,6 @@ export default function update(host: ExtensionHost) {
   host.need(ConversationsApi)
   host.need(SubagentsApi)
   host.want(PauseApi)
-  host.want(InstanceApi)
   host.implement(UpdateApi, { state: () => locallyRefreshedState(host) })
   const automations = host.need(AutomationsApi)
   host.onOpen(async (opened) => {
@@ -345,27 +333,8 @@ export default function update(host: ExtensionHost) {
     const harness = host.harness()
     if (typeof harness.observeCommits !== 'function') return
     opened.defer(
-      onCommit(harness, (publication) => {
-        if (abortAutoRestart && host.want(PauseApi)?.paused()) {
-          clearAutoRestart()
-          return
-        }
-        if (
-          !publication.changes.some(
-            (change) =>
-              change.type === 'document' && change.record.kind === BackgroundGroups.definition.kind,
-          )
-        )
-          return
-        if (abortAutoRestart) clearAutoRestart()
-        const arming = armAutoRestart().catch((error: unknown) =>
-          host.notice(`Automatic restart check: ${String(error)}`),
-        )
-        shared.arming = arming
-        rebuiltOnOpen(
-          'the next background group change or update tick checks whether the running core is stale',
-          arming,
-        )
+      onCommit(harness, () => {
+        if (abortAutoRestart && host.want(PauseApi)?.paused()) clearAutoRestart()
       }),
     )
   })
@@ -395,7 +364,6 @@ export default function update(host: ExtensionHost) {
     cancelStart()
     stopTicking()
     await shared.ticking
-    await shared.arming
     if (shared.installing) await settled(shared.installing)
   })
   return defineExtension({ name: 'update' })
@@ -410,7 +378,6 @@ type Shared = {
   recover: (() => void) | undefined
   armAutoRestart?: () => Promise<void>
   clearAutoRestart?: () => void
-  arming?: Promise<void>
   latest: UpdateState | undefined
   latestSeq: number
   refreshSeq: number

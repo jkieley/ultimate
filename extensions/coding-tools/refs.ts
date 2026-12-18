@@ -31,9 +31,10 @@ export const BackgroundStarted = defineEvent<{ conversation: ConversationId; nam
 )
 
 /**
- * A background group this conversation started ended: its `command`, `pgid`, the shell's `exitCode` (or the `signal`
- * that ended it; `restart` when Ultimate stopped it on a restart) and the last lines of its `log`. Written once per
- * group, with the model text, so the agent reads it with its next input and does not poll the log.
+ * A background group this conversation started ended: its `command`, `pgid`, the shell's `exitCode` (null when the
+ * status was lost across a core swap; or the `signal` that ended it; `restart` when Ultimate stopped it on a restart)
+ * and the last lines of its `log`. Written once per group, with the model text, so the agent reads it with its next
+ * input and does not poll the log.
  */
 export const BackgroundEndedEntry = defineEntry<{
   command: string
