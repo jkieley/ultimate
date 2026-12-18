@@ -8,7 +8,7 @@ import { projectHome } from '../../../../lib/project-paths.ts'
 import { context } from '../../../../server/harness.ts'
 import { writeProject } from '../../../../server/project.ts'
 import { browserPages } from '../../../../test/e2e/browser-pages-helpers.ts'
-import { post, prebuiltServer, temp } from '../../../../test/helpers.ts'
+import { held, post, prebuiltServer, temp } from '../../../../test/helpers.ts'
 
 const newPage = browserPages(chromium)
 
@@ -44,7 +44,7 @@ async function projectLauncher(onTestFinished: (cleanup: () => Promise<void>) =>
     })
     expect(submitted.status).toBe(202)
     await server.harness.waitForIdle(context)
-    return { id, name, reply, url: server.url, port: server.port, registration }
+    return { id, name, reply, url: server.url, port: server.port, registration, server }
   }
 }
 
@@ -201,6 +201,53 @@ it('preloads live projects without input, switches in one document, and opens a 
   await page.getByText(a.reply, { exact: true }).waitFor()
   expect(new URL(page.url()).searchParams.has('projectStandalone')).toBe(true)
   expect(await page.locator(resident).count()).toBe(0)
+})
+
+it('keeps a restored project conversation when the rail refreshes', async ({ onTestFinished }) => {
+  const launch = await projectLauncher(onTestFinished)
+  const a = await launch('alpha')
+  const b = await launch('beta')
+  expect(
+    (await post(a, '/api/extensions/projects/actions/pin', { args: { pinned: true } })).status,
+  ).toBe(200)
+  const restored = (await post(b, '/api/conversations', {})).data.id as number
+  const reply = 'This is the restored conversation, not the project default.'
+  b.server.host.faux!.setResponses([fauxAssistantMessage(reply)])
+  expect(
+    (await post(b, `/api/conversations/${restored}/submit`, { text: 'Open the saved report.' }))
+      .status,
+  ).toBe(202)
+  await b.server.harness.waitForIdle(context)
+
+  const page = await newPage({ viewport: { width: 1280, height: 900 } })
+  const url = new URL(`/?conversation=${a.id}`, a.url)
+  url.searchParams.set('projectPort', String(b.port))
+  url.searchParams.set('projectPath', `/?conversation=${restored}`)
+  const resident = `iframe[data-resident-project="${b.url}"]`
+  await page.goto(url.href)
+  await page.locator(`${resident}[data-resident-ready]:not([inert])`).waitFor()
+  const peer = page.frameLocator(resident).locator('#app')
+  await peer.getByText(reply, { exact: true }).waitFor()
+  await peer.locator(railLink(a.name)).click()
+
+  const host = page.locator('#app:not([inert])')
+  await host.waitFor()
+  a.server.host.faux!.setResponses([held])
+  onTestFinished(async () => {
+    await post(a, `/api/conversations/${a.id}/abort`)
+  })
+  expect(
+    (await post(a, `/api/conversations/${a.id}/submit`, { text: 'Start working.' })).status,
+  ).toBe(202)
+  await host
+    .locator(`nav[aria-label="Projects"] [data-project="${a.name}"][aria-label*="working"]`)
+    .waitFor()
+  await host.locator(railLink(b.name)).click()
+  await page.locator(`${resident}:not([inert])[data-resident-ready]`).waitFor()
+  expect(await peer.locator('textarea[data-conversation]').getAttribute('data-conversation')).toBe(
+    String(restored),
+  )
+  await peer.getByText(reply, { exact: true }).waitFor()
 })
 
 it('keeps one ready window and yields its parked stream before a native tab at capacity', async ({

@@ -490,6 +490,7 @@ function HostDeck(props: DeckProps & { anchor: string; stop: () => void }) {
   )
 
   function mount(element: HTMLIFrameElement, origin: string) {
+    element.src = frameUrl(origin)
     frames.set(origin, { element, ready: false, capacity: false })
     onCleanup(() => {
       frames.delete(origin)
@@ -524,7 +525,6 @@ function HostDeck(props: DeckProps & { anchor: string; stop: () => void }) {
             inert
             ref={(element) => mount(element, peer().origin)}
             sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"
-            src={frameUrl(peer().origin)}
             title={prettyName(peer().project.name)}
           />
         )}
