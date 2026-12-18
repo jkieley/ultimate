@@ -170,7 +170,13 @@ export type {
   UseActionOptions,
   WebExtension,
 } from './hooks.ts'
-export { useConversationWidth, useExternal, usePageVisible } from './page.ts'
+export {
+  setPageActive,
+  useConversationWidth,
+  useExternal,
+  usePageActive,
+  usePageVisible,
+} from './page.ts'
 export type {
   CompactCallTest,
   CompactContribution,

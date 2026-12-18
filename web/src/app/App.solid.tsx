@@ -15,6 +15,7 @@ import type { JsonValue } from '@earendil-works/chord/json'
 import { shellKeys, shownSurface } from '../sdk/actions.ts'
 import { store, uiState } from '../sdk/client.ts'
 import { Contribution, Slot } from '../sdk/contribution.solid.tsx'
+import { usePageActive } from '../sdk/page.ts'
 import { HOME, surfaceItems } from '../sdk/registry.ts'
 import type { SurfaceItem } from '../sdk/registry.ts'
 import { rendered } from '../sdk/resume.ts'
@@ -95,12 +96,14 @@ function SurfaceLevel(props: { surface: SurfaceItem; rest: readonly SurfaceItem[
 }
 
 function useDocumentTitle() {
+  const active = usePageActive()
   const conversation = useConversation()
   const conversations = useConversations()
   const system = useSystem()
   const shown = useStore((state) => state.ui.surface)
   createEffect(
     () => {
+      if (!active()) return undefined
       const { id, busy } = conversation()
       const label = conversations().find((row) => row.id === id)?.label
       const surface = shown()
@@ -110,7 +113,7 @@ function useDocumentTitle() {
       return busy ? `● ${name}` : name
     },
     (title) => {
-      document.title = title
+      if (title !== undefined) document.title = title
     },
   )
 }
@@ -121,6 +124,7 @@ const embedded = (window.top !== window && !query.has('shell')) || query.has('sh
 let lastReportedMissingSurface: string | undefined
 
 export function App() {
+  const active = usePageActive()
   const readiness = useReady()
   const ready = createMemo(() => readiness().ready)
   const extensions = useExtensions()
@@ -166,7 +170,10 @@ export function App() {
   createEffect(ready, (on) => {
     if (on) document.getElementById('startup')?.remove()
   })
-  createEffect(ready, (on) => (on ? installShortcuts() : undefined))
+  createEffect(
+    () => ready() && active(),
+    (on) => (on ? installShortcuts() : undefined),
+  )
   createEffect(ready, (on) => (on ? installModifierHint() : undefined))
 
   const line = createMemo(

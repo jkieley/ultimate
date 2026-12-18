@@ -5,6 +5,7 @@ import { createReads } from './reads.ts'
 import { errorMessage } from './format.ts'
 import { deadline } from '../../../lib/timers.shared.ts'
 import { linkedConversation } from './link.ts'
+import { residentProjectView, usePageActive } from './page.ts'
 import { HOME, createRegistry } from './registry.ts'
 import { createStore } from './store.ts'
 import { createTestHook } from './test-hook.ts'
@@ -48,16 +49,20 @@ export const api = createApi(store)
 
 export const reads = createReads(api, store)
 
+const shell = initialUrl.searchParams.has('shell')
+const resident = shell && residentProjectView
 const { shares: followsSharedUiState, ...tabOnly } = tabWrites({
   driven,
   detached:
     sessionStorage.getItem('ultimate.detached') === '1' ||
     initialUrl.searchParams.has('showme') ||
-    initialUrl.searchParams.has('shell'),
+    (shell && !resident),
   webdriver: navigator.webdriver,
+  resident,
 })
 
 export const uiState = createUiState(followsSharedUiState ? api.updateUi : undefined, {
+  canWrite: usePageActive(),
   onError: (error) =>
     store.notify({
       level: 'error',
