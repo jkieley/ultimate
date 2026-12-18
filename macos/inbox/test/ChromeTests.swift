@@ -44,6 +44,11 @@ struct ChromeTests {
         precondition(parsed?.percentEncodedQuery?.contains("%2B") == true)
         precondition(parsed?.percentEncodedQuery?.contains("+") == false)
 
+        let process = try ChromeProcess.identify(getpid())
+        precondition(process.pid == getpid() && process.startedAt > 0)
+        let sameProcess = try ChromeProcess.identify(getpid())
+        precondition(sameProcess == process)
+
         try jumps()
         try pairing()
         print("Chrome origin, Inbox URL, exact and paired-window tests passed")
@@ -141,12 +146,12 @@ struct ChromeTests {
     }
 
     private static func tab(
-        _ page: String, pid: pid_t = 100, launch: TimeInterval = 100, window: String = "w", id: String = "t",
+        _ page: String, pid: pid_t = 100, launch: UInt64 = 100, window: String = "w", id: String = "t",
         active: Bool = true
     ) -> ChromeTab {
         ChromeTab(
             controller: ChromeController(
-                process: ChromeProcess(pid: pid, launchedAt: Date(timeIntervalSince1970: launch)),
+                process: ChromeProcess(pid: pid, startedAt: launch),
                 windowID: window, tabID: id
             ),
             url: page, isActive: active

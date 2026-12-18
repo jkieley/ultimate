@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import CryptoKit
+import Darwin
 
 @MainActor
 enum Chrome {
@@ -57,23 +58,28 @@ struct ChromeProcess: Hashable, Sendable {
     static let bundleID = "com.google.Chrome"
 
     let pid: pid_t
-    let launchedAt: Date
+    let startedAt: UInt64
 
     static func running() throws -> Set<Self> {
         let apps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
             .filter { $0.activationPolicy == .regular && !$0.isTerminated }
-        let processes = try apps.map { app in
-            guard let launchedAt = app.launchDate, app.processIdentifier > 0 else { throw ChromeError.invalidReply }
-            return Self(pid: app.processIdentifier, launchedAt: launchedAt)
-        }
+        let processes = try apps.map { try identify($0.processIdentifier) }
         guard Set(processes.map(\.pid)).count == processes.count else { throw ChromeError.invalidReply }
         return Set(processes)
+    }
+
+    static func identify(_ pid: pid_t) throws -> Self {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+              info.pbi_pid == UInt32(pid), info.pbi_start_tvsec > 0 else { throw ChromeError.tabChanged }
+        return Self(pid: pid, startedAt: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
     }
 
     func application() throws -> NSRunningApplication {
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
               app.bundleIdentifier == Self.bundleID, app.activationPolicy == .regular,
-              app.launchDate == launchedAt else { throw ChromeError.tabChanged }
+              try Self.identify(pid) == self else { throw ChromeError.tabChanged }
         return app
     }
 }
