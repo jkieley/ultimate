@@ -444,17 +444,21 @@ function ResidentHost(props: DeckProps) {
   )
   function followNativeLink(projects: readonly RunningProject[]) {
     const url = new URL(location.href)
+    const standalone = !enabled()
+    if (standalone) url.searchParams.set(standaloneProjectParam, '')
     const port = url.searchParams.get(viewKey)
-    if (!port || !projects.some((project) => project.current)) return
+    if (!port) {
+      if (url.href !== location.href) history.replaceState(history.state, '', url)
+      return
+    }
+    if (!projects.some((project) => project.current)) return
     const origin = projects
       .flatMap((project) => residentOrigin(project, location) ?? [])
       .find((candidate) => new URL(candidate).port === port)
     const saved = url.searchParams.get(pathKey)
     if (origin && origin !== location.origin) {
       const href = new URL((saved && projectFramePath(saved)) || '/?conversation=', origin).href
-      location.replace(
-        url.searchParams.has(standaloneProjectParam) ? standaloneProjectHref(href) : href,
-      )
+      location.replace(standalone ? standaloneProjectHref(href) : href)
       return
     }
     url.searchParams.delete(viewKey)
