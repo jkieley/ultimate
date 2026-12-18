@@ -6,6 +6,8 @@ import type { GithubRepo } from '../workspaces/refs.ts'
 import { githubMarkPath, isHiddenRepo, swatchClass, swatchStyle } from './colour.web.ts'
 
 export { stemOf } from './colour.web.ts'
+/** Folder `name`'s swatch colour as hue, chroma and lightness offset, shaded apart from its `family` like `ProjectSwatch`. */
+export { colourOf } from './colour.web.ts'
 /** Whether a preview started by this conversation is running, provided by `instance`. */
 export { PreviewUp } from './points.web.ts'
 /** Rows nested under @ultimate's row, in discovery order; the input names @ultimate's conversation when it exists. */

@@ -183,11 +183,11 @@ export function SurfaceMenu(props: {
                   value={surface().id}
                 >
                   <ContributedIcon
-                    class={cn('mt-0.5 size-4', active() ? 'text-brand' : 'text-muted-foreground')}
+                    class={cn('mt-0.5 size-4', active() ? 'text-project' : 'text-muted-foreground')}
                     icon={surface().icon}
                   />
                   <span class="min-w-0 flex-1">
-                    <span class={cn('block text-[0.8125rem]', active() && 'text-brand')}>
+                    <span class={cn('block text-[0.8125rem]', active() && 'text-foreground')}>
                       {surface().title}
                     </span>
                     <Show when={surface().description}>
@@ -221,7 +221,9 @@ function CurrentSurfaceIcon() {
   const shown = useStore((state) => state.ui.surface?.id ?? HOME)
   const current = () => surfaceItems(extensions()).find((surface) => surface.id === shown())
   return (
-    <Show when={current()?.icon}>{(icon) => <ContributedIcon class="size-4" icon={icon()} />}</Show>
+    <Show when={current()?.icon}>
+      {(icon) => <ContributedIcon class="size-4 text-project" icon={icon()} />}
+    </Show>
   )
 }
 
@@ -285,7 +287,7 @@ function PhoneMore(props: { panels: boolean }) {
 function PhoneHeader(props: { children?: JSX.Element; sidebar: boolean; panels: boolean }) {
   return (
     <header
-      class="flex h-11 shrink-0 items-center gap-0.5 border-b border-border/70 bg-sidebar px-1"
+      class="flex h-11 shrink-0 items-center gap-0.5 border-b border-project/45 bg-sidebar px-1"
       data-ui="conversation-header"
     >
       <Show when={props.sidebar}>

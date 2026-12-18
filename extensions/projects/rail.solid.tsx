@@ -431,7 +431,11 @@ function Row(props: {
       <span
         class={cn(
           'absolute -left-1.5 w-[3px] rounded-r-full transition-all duration-150',
-          here() || pending() ? 'h-6 bg-brand' : 'h-0 bg-muted-foreground/60 group-hover:h-3',
+          here()
+            ? 'h-6 bg-project'
+            : pending()
+              ? 'h-6 bg-brand'
+              : 'h-0 bg-muted-foreground/60 group-hover:h-3',
           pending() && 'animate-pulse-dot',
         )}
       />
