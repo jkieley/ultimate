@@ -35,9 +35,18 @@ export type WorkspaceService = {
   doc: typeof Workspaces
   /** Inside `tx`, check for a queue entry for `id` or a nonterminal lander in its `report` phase for `id`. */
   landingPending(tx: Tx, id: ConversationId): Promise<boolean>
+  /** Whether the current clone HEAD is managed by the verified landing restart, including while still pending. */
+  landingOwnsRestart(): Promise<boolean>
 }
 /** Worktrees and landing; core, so `need` it. */
 export const WorkspacesApi = defineApi<WorkspaceService>()('workspaces')
+
+export type LandingRestartPolicy = {
+  /** Check pause and in-process update gates both before the drain and at swap approval. */
+  allowed(): boolean
+}
+/** Additional safety gates supplied by Update when enabled; workspaces owns the landing restart. */
+export const LandingRestartGate = defineApi<LandingRestartPolicy>()('workspaces.restart-gate')
 
 export { CheckRan, SubmissionFailed, SubmissionLanded, LanderReportEntry } from './refs.ts'
 export type { LandedData } from './refs.ts'

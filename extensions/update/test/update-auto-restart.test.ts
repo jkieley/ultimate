@@ -94,7 +94,7 @@ async function fixture() {
     ultimateRoot: root,
     projectRoot: project,
     need: (api: unknown) => {
-      if (api === WorkspacesApi) return { doc: workspaces }
+      if (api === WorkspacesApi) return { doc: workspaces, landingOwnsRestart: async () => false }
       if (api === AutomationsApi) return { trigger: () => () => {}, matched: async () => {} }
       return {}
     },

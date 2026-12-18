@@ -549,7 +549,7 @@ function Popup(props: { state: UpdateState; controls: UpdateControls; showRemote
         <Show when={owes() && !updated()}>
           <div>
             {state().install
-              ? 'pnpm-lock.yaml differs from the installed packages: pnpm install is owed.'
+              ? 'The clone still needs a successful pnpm install.'
               : 'Packages or server code changed after this Ultimate started: restart it to load them.'}
           </div>
         </Show>
@@ -804,7 +804,8 @@ export function Chip() {
                 </Match>
                 <Match when={item() === 'restart'}>
                   <Check class="size-3" />
-                  <span class="max-md:hidden">updated · </span>restart
+                  {state().updated ? <span class="max-md:hidden">updated · </span> : null}
+                  restart{!state().updated && <span class="max-md:hidden"> available</span>}
                 </Match>
                 <Match when={item() === 'behind'}>
                   {controls.busy() || controls.checking() ? (
