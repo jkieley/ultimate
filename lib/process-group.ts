@@ -1,12 +1,13 @@
 import { execFileSync, spawn } from 'node:child_process'
 import type { ChildProcessByStdio, SpawnOptions } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { constants as osConstants } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { pace } from './timers.shared.ts'
 import { enterWork } from './cgroup.ts'
+import { identify } from './process-identity.ts'
 import {
   inProcess,
   ignoring,
@@ -30,28 +31,6 @@ export function groupTarget(pid: number) {
   const wouldSignalInitOrEveryUserProcess = !Number.isSafeInteger(pid) || pid <= 1
   if (wouldSignalInitOrEveryUserProcess) throw new Error(`Not a process group: ${pid}`)
   return -pid
-}
-
-export function identify(pid: number): string | undefined {
-  if (process.platform === 'darwin') {
-    try {
-      return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim()
-    } catch {
-      return undefined
-    }
-  }
-  let stat: string
-  try {
-    stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-  } catch (error) {
-    if (isMissing(error)) return undefined
-    throw error
-  }
-  const fieldsAfterProcessName = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-  const startTimeFieldAfterProcessName = 19
-  const startTicksSinceBoot = fieldsAfterProcessName[startTimeFieldAfterProcessName]
-  const bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
-  return `${bootId}:${startTicksSinceBoot}`
 }
 
 function darwinEnded(pid: number, originalPermissionFailure: unknown) {

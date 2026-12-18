@@ -990,7 +990,7 @@ it.concurrent('installs a landed lockfile into the host clone before its landing
   const { id: submission } = await f.service.submit(id, 'None', context)
   const [report] = await submitted(f, id)
   expect(report).toContain('landed as')
-  expect(report).toContain('Restarts the host on the landed core.')
+  expect(report).toContain('Restart scheduled for hosts on this clone.')
   expect(await readFile(join(f.projectRoot, 'node_modules/.pnpm/lock.yaml'), 'utf8')).toBe(
     await readFile(join(f.projectRoot, 'pnpm-lock.yaml'), 'utf8'),
   )
@@ -1000,8 +1000,6 @@ it.concurrent('installs a landed lockfile into the host clone before its landing
   const outcome = (await f.opened.harness.snapshot(Workspaces, ROOT_CONVERSATION_ID, context))!
     .results[submission]
   expect(outcome).toMatchObject({ needsRestart: true, restartsItself: true })
-  await until(() => f.restarts.length > 0)
-  expect(f.restarts).toHaveLength(1)
 })
 
 it.concurrent('sets restartsItself to false and skips auto-restart when host clone pnpm install fails', async () => {
@@ -1020,7 +1018,7 @@ it.concurrent('sets restartsItself to false and skips auto-restart when host clo
   const [report] = await submitted(f, id)
   expect(report).toContain('landed as')
   expect(report).toContain('Needs restart.')
-  expect(report).not.toContain('Restarts the host on the landed core.')
+  expect(report).not.toContain('Restart scheduled for hosts on this clone.')
   expect(report).toContain('pnpm install failed in the host clone')
   const outcome = (await f.opened.harness.snapshot(Workspaces, ROOT_CONVERSATION_ID, context))!
     .results[submission]

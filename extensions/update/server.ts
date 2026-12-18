@@ -29,7 +29,7 @@ import { readSettings, updateSettings, userSettingsPath } from '../../lib/settin
 import { BackgroundGroups } from '../coding-tools/api.ts'
 import { Answered, ConversationsApi } from '../conversations/api.ts'
 import { SubagentsApi } from '../subagents/api.ts'
-import { WorkspacesApi } from '../workspaces/api.ts'
+import { LandingRestartGate, WorkspacesApi } from '../workspaces/api.ts'
 import { InstanceApi } from '../instance/api.ts'
 import { PauseApi } from '../pause/api.ts'
 import {
@@ -109,7 +109,8 @@ export function restartOnStaleLoad(options: {
       if (!(await stale())) return
       await last.write(now())
       const error = await restart()
-      if (!swapAlreadyRunning(error)) notice(`Automatic restart failed: ${error}`)
+      if (!swapAlreadyRunning(error) && !error.endsWith(RESTART_ABORTED))
+        notice(`Automatic restart failed: ${error}`)
     })()
       .catch((error: unknown) => notice(`Automatic restart: ${String(error)}`))
       .finally(() => {
@@ -155,8 +156,11 @@ export function loadable(host: ExtensionHost): Promise<void> {
     const failedInstall = shared.failed
     const sameLockfileAlreadyFailed =
       failedInstall && failedInstall.lockfile === (await read(join(root, 'pnpm-lock.yaml')))
+    if (!(await installOwed(root))) {
+      shared.failed = undefined
+      return
+    }
     if (sameLockfileAlreadyFailed) throw failure(failedInstall.error)
-    if (!failedInstall && !(await installOwed(root))) return
     const result = await withLock(
       await cloneWideUpdateLock(root),
       () => installOnce(host),
@@ -192,11 +196,14 @@ const previewState = (root: string, channel: Channel = DEFAULT_CHANNEL): UpdateS
   preview: true,
 })
 
+function restartBlocked(host: ExtensionHost) {
+  const shared = reloadSharedState(host)
+  return !!(host.want(PauseApi)?.paused() || shared.updating || shared.installing)
+}
+
 export async function canAutoRestart(host: ExtensionHost): Promise<boolean> {
   if (sharesHostCloneAsPreview() || (await isSelfHostedClone(host))) return false
-  const shared = reloadSharedState(host)
-  const blocked = () =>
-    host.want(PauseApi)?.paused() || shared.failed || shared.updating || shared.installing
+  const blocked = () => restartBlocked(host) || reloadSharedState(host).failed
   if (blocked() || (await installOwed(host.ultimateRoot))) return false
   const [groups, previews] = await Promise.all([
     host.harness().snapshot(BackgroundGroups, ROOT_CONVERSATION_ID, context),
@@ -212,7 +219,7 @@ export async function canAutoRestart(host: ExtensionHost): Promise<boolean> {
 type RestartAttempt = { at: number; key?: string }
 
 export default function update(host: ExtensionHost) {
-  host.need(WorkspacesApi)
+  const workspaces = host.need(WorkspacesApi)
   host.need(ConversationsApi)
   host.need(SubagentsApi)
   host.want(PauseApi)
@@ -232,15 +239,21 @@ export default function update(host: ExtensionHost) {
   })
   const shared = reloadSharedState(host)
   if (sharesHostCloneAsPreview()) return defineExtension({ name: 'update' })
+  host.implement(LandingRestartGate, { allowed: () => !restartBlocked(host) })
   const lastFile = join(host.home, 'update-auto-restart.json')
   const readAttempt = () => readJson<RestartAttempt | undefined>(lastFile, undefined)
   const pending = host.resource<{ current?: Promise<void> }>('update.auto-restart', () => ({}))
   const stale = async () =>
-    host.coreChanged() ||
-    (await installedSince(host.ultimateRoot, Date.parse(host.system().process.startedAt)))
+    (host.coreChanged() ||
+      (await installedSince(host.ultimateRoot, Date.parse(host.system().process.startedAt)))) &&
+    !(await workspaces.landingOwnsRestart()) &&
+    !(await gitIn(host.ultimateRoot)('status', '--porcelain'))
+  const refuseForLanding = async () => {
+    if (await workspaces.landingOwnsRestart()) throw new Error(RESTART_ABORTED)
+  }
   const onLoadError = restartOnStaleLoad({
     stale,
-    restart: () => host.restart(async () => {}, { force: true, drain: false }),
+    restart: () => host.restart(refuseForLanding, { force: true, drain: false }),
     notice: (message) => host.notice(message),
     last: {
       read: async () => (await readAttempt())?.at,
@@ -291,15 +304,25 @@ export default function update(host: ExtensionHost) {
         const recordAttempt = () => writeJson(lastFile, { at: Date.now(), key })
         controller = new AbortController()
         abortAutoRestart = controller
-        const error = await host.restart(recordAttempt, {
-          drain: {
-            timeoutMs: AUTO_RESTART_DRAIN_MS,
-            reason: 'Updating Ultimate',
-            onTimeout: 'abort',
+        const error = await host.restart(
+          async () => {
+            await refuseForLanding()
+            await recordAttempt()
           },
-          signal: controller.signal,
-        })
-        if (error === DRAIN_TIMED_OUT || error === RESTART_ABORTED || swapAlreadyRunning(error))
+          {
+            drain: {
+              timeoutMs: AUTO_RESTART_DRAIN_MS,
+              reason: 'Updating Ultimate',
+              onTimeout: 'abort',
+            },
+            signal: controller.signal,
+          },
+        )
+        if (
+          error === DRAIN_TIMED_OUT ||
+          error.endsWith(RESTART_ABORTED) ||
+          swapAlreadyRunning(error)
+        )
           return
         await recordAttempt()
         host.notice(`Automatic restart failed: ${error}`)
@@ -525,7 +548,13 @@ async function locallyRefreshedState(host: ExtensionHost) {
     shared.latest.autoRestartWhenIdle !== autoRestartWhenIdle
   )
     await refresh(host, false)
-  return shared.latest!
+  return {
+    ...shared.latest!,
+    install: await installOwed(host.ultimateRoot),
+    restart:
+      host.coreChanged() ||
+      (await installedSince(host.ultimateRoot, Date.parse(host.system().process.startedAt))),
+  }
 }
 
 const isSelfHostedClone = async (host: ExtensionHost) =>

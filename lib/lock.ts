@@ -1,6 +1,6 @@
 import { lstat, readFile, writeFile, unlink, rename } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
-import { identify } from './process-group.ts'
+import { identify } from './process-identity.ts'
 import { pace } from './timers.shared.ts'
 import { ignoring, isMissing, isNoProcess, sqliteCode } from './errors.shared.ts'
 export function alive(pid: number) {

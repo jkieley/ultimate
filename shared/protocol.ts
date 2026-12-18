@@ -29,6 +29,7 @@ export interface SubmitResponse {
 export interface ConfigureRequest {
   model?: ModelRef
   thinkingLevel?: ModelThinkingLevel
+  family?: string
 }
 export type StreamedView = PiWindowInEntryIdOrder
 type NewestFirstEntries = EntryRecord[]
@@ -138,6 +139,7 @@ export interface RestartRequest {
 }
 export interface SystemInfo {
   draining?: DrainingInfo
+  configuration?: { settings: number; agents: number; models: number }
   build: BuildInfo
   machine: {
     hostname: string

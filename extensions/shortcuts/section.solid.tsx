@@ -34,8 +34,7 @@ function useShortcuts() {
   return useAction(ListAction, null, {
     conversation: ROOT,
     onError: keepLast,
-    on: () =>
-      system()?.extensions.find((extension) => extension.name === 'shortcuts')?.server?.loadedAt,
+    on: () => system()?.configuration?.settings,
   })
 }
 

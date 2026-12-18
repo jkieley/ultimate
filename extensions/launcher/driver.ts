@@ -14,7 +14,7 @@ import {
 } from '../../lib/errors.shared.ts'
 import { exec } from '../../lib/exec.ts'
 import { alive, readOwner } from '../../lib/lock.ts'
-import { identify } from '../../lib/process-group.ts'
+import { identify } from '../../lib/process-identity.ts'
 import { projectHome } from '../../lib/project-paths.ts'
 import { pace } from '../../lib/timers.shared.ts'
 import type { InstanceDriverService, InstanceStartOptions, InstanceStopOptions } from './api.ts'

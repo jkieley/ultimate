@@ -40,6 +40,7 @@ const hostMembers = {
   userHome: true,
   home: true,
   modelRuntime: true,
+  refreshModelCatalog: true,
   settings: true,
   build: true,
   images: true,

@@ -16,7 +16,8 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { groupAlive, identify, stopGroup } from '../../../lib/process-group.ts'
+import { groupAlive, stopGroup } from '../../../lib/process-group.ts'
+import { identify } from '../../../lib/process-identity.ts'
 import { pace } from '../../../lib/timers.shared.ts'
 
 const { values, positionals } = parseArgs({

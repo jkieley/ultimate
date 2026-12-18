@@ -1,7 +1,10 @@
 import { EventEmitter } from 'node:events'
 import { expect, it, vi } from 'vitest'
 
-const fs = vi.hoisted(() => ({ existsSync: () => true, watch: vi.fn<() => EventEmitter>() }))
+const fs = vi.hoisted(() => ({
+  statSync: () => ({ dev: 1n, ino: 1n, isDirectory: () => true }),
+  watch: vi.fn<() => EventEmitter>(),
+}))
 vi.mock('node:fs', async (original) => ({
   ...(await original<typeof import('node:fs')>()),
   ...fs,
@@ -14,8 +17,13 @@ it('reports a root watcher error and closes only the failed watcher', () => {
   const other = Object.assign(new EventEmitter(), { close: vi.fn<() => void>() })
   fs.watch.mockReturnValueOnce(failing).mockReturnValueOnce(other)
   const report = vi.fn<(message: string) => void>()
-  const stop = watchRoots(['/project/.ultimate', '/user/.ultimate'], vi.fn(), report)
+  const stop = watchRoots(
+    ['/project/.ultimate', '/project/.pi', '/user/.ultimate'],
+    vi.fn(),
+    report,
+  )
   try {
+    expect(fs.watch).toHaveBeenCalledTimes(2)
     failing.emit(
       'error',
       Object.assign(new Error('ENOSPC: System limit for number of file watchers reached'), {

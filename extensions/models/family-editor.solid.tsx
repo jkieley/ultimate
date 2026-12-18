@@ -23,45 +23,46 @@ import {
   familyTitle,
   isFamilyName,
 } from '../../lib/families.shared.ts'
-import { refreshFamilies } from './families.solid.tsx'
+import { useFamilyRead } from './readers.solid.tsx'
+import type { FamilySpec, Feature } from '../../lib/families.shared.ts'
 import { modelIdOf } from './family-state.web.ts'
 import { ModelSelect } from './model-select.solid.tsx'
 import { FastMode } from './options.web.ts'
 import { SaveFamiliesAction } from './refs.ts'
-import type { FamiliesView, FamilyView, SaveFamilies } from './refs.ts'
+import type { FamiliesView, FamilyView } from './refs.ts'
 
 const colors = Object.keys(FAMILY_COLORS)
 const control =
   'h-7 w-full min-w-0 rounded-md border border-border/80 bg-background px-2 font-mono text-[0.7188rem] outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40'
 
-type Spec = SaveFamilies['families'][string]
-const specOf = ({ model, thinking, color, fast }: FamilyView): Spec => ({
-  model,
-  thinking,
-  color,
-  fast,
-})
-const specsOf = (view: FamiliesView) =>
-  Object.fromEntries(view.families.map((family) => [family.name, specOf(family)]))
-const assignmentsOf = (view: FamiliesView) =>
-  Object.fromEntries(Object.entries(view.assign).filter(([id]) => Object.hasOwn(FEATURES, id)))
-
-async function saveFamilies(view: FamiliesView, change: Partial<SaveFamilies>) {
-  await api.action(SaveFamiliesAction, {
-    families: specsOf(view),
-    assign: assignmentsOf(view),
-    unpin: [],
-    ...change,
-  })
-  await refreshFamilies()
-}
+type Spec = FamilySpec & { color: string }
 
 export function moveFeature(view: FamiliesView, id: string, family: string) {
-  const user = view.users.find((item) => item.id === id)
-  return saveFamilies(view, {
-    assign: { ...assignmentsOf(view), [id]: family },
-    unpin: user?.pinnedIn?.startsWith('user') ? [id] : [],
+  if (!Object.hasOwn(FEATURES, id)) throw new Error('Pick Summaries or Previews')
+  const feature = id as Feature
+  const user = view.users.find((item) => item.id === feature)
+  return api.action(SaveFamiliesAction, {
+    feature,
+    before: view.assign[feature] ?? null,
+    pin: user?.pinned ?? null,
+    after: family,
   })
+}
+
+const overrideLabels = { model: 'model', thinking: 'thinking', color: 'color', fast: 'Fast mode' }
+
+function FamilyScope(props: { family: FamilyView }) {
+  return (
+    <div class="space-y-1 text-[0.6875rem] text-muted-foreground">
+      <div class="section-label">
+        {props.family.global ? 'Everywhere on this machine' : 'Only in this project'}
+      </div>
+      <Show when={props.family.overrides.length}>
+        This project overrides:{' '}
+        {props.family.overrides.map((field) => overrideLabels[field]).join(', ')}.
+      </Show>
+    </div>
+  )
 }
 
 export function FamilyPopover(props: {
@@ -83,21 +84,46 @@ export function FamilyPopover(props: {
       </PopoverTrigger>
       <PopoverContent align="start" class="w-80 p-0">
         <Show when={open()}>
-          <FamilyForm close={() => setOpen(false)} family={props.family} view={props.view} />
+          <Show
+            when={props.family.global}
+            fallback={
+              <div class="space-y-2 p-3">
+                <div class="font-mono text-[0.7813rem] font-medium">
+                  {familyTitle(props.family.name)}
+                </div>
+                <FamilyScope family={props.family} />
+              </div>
+            }
+          >
+            {(global) => (
+              <FamilyForm
+                close={() => setOpen(false)}
+                family={props.family}
+                initial={global()}
+                pi={props.view.pi}
+              />
+            )}
+          </Show>
         </Show>
       </PopoverContent>
     </Popover>
   )
 }
 
-function FamilyForm(props: { family: FamilyView; view: FamiliesView; close: () => void }) {
+function FamilyForm(props: {
+  family: FamilyView
+  initial: Spec
+  pi: FamiliesView['pi']
+  close: () => void
+}) {
   const models = useModels()
-  const initial = untrack(() => specOf(props.family))
+  const { refetch } = useFamilyRead()
+  const initial = untrack(() => props.initial)
   const [draft, setDraft] = createSignal(initial)
   const [pending, setPending] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const name = () => props.family.name
-  const model = () => draft().model ?? props.family.follows
+  const model = () => draft().model ?? (name() === DEFAULT_FAMILY ? props.pi.model : undefined)
   const info = createMemo(() =>
     models()?.models.find((item) => `${item.provider}/${item.id}` === model()),
   )
@@ -111,10 +137,10 @@ function FamilyForm(props: { family: FamilyView; view: FamiliesView; close: () =
     if (selected) choices.add(selected)
     return [...choices]
   })
-  const followsThinking = () => name() === DEFAULT_FAMILY && props.family.followsThinking
+  const followsThinking = () => name() === DEFAULT_FAMILY && props.pi.thinking
   const thinkingLabel = (value: string) =>
     value || (followsThinking() ? `Pi's default · ${followsThinking()}` : 'inherit')
-  const follows = () => props.family.follows
+  const follows = () => (name() === DEFAULT_FAMILY ? props.pi.model : undefined)
   const defaultModel = () => follows() && `Pi's default · ${modelIdOf(follows()!)}`
   const set = (change: Partial<Spec>) => {
     setDraft((previous) => ({ ...previous, ...change }))
@@ -124,11 +150,9 @@ function FamilyForm(props: { family: FamilyView; view: FamiliesView; close: () =
     if (pending()) return
     setPending(true)
     setError(undefined)
-    const families = specsOf(props.view)
-    if (next) families[name()] = next
-    else delete families[name()]
     try {
-      await saveFamilies(props.view, { families })
+      await api.action(SaveFamiliesAction, { family: name(), before: initial, after: next ?? null })
+      await refetch()
       props.close()
     } catch (failure) {
       setError(errorMessage(failure))
@@ -140,9 +164,6 @@ function FamilyForm(props: { family: FamilyView; view: FamiliesView; close: () =
     <Form class="flex flex-col gap-3 p-3">
       <div class="flex items-center gap-2">
         <span class="font-mono text-[0.7813rem] font-medium">{familyTitle(name())}</span>
-        <Show when={props.family.project}>
-          <span class="section-label">· the project's settings change it</span>
-        </Show>
         <SegmentedControl
           aria-label={`Choose ${name()} family palette`}
           bind={[() => draft().color, (color) => set({ color })]}
@@ -161,6 +182,7 @@ function FamilyForm(props: { family: FamilyView; view: FamiliesView; close: () =
           </For>
         </SegmentedControl>
       </div>
+      <FamilyScope family={props.family} />
       <div class="flex flex-col gap-1">
         <div class="section-label">Model</div>
         <ModelSelect
@@ -174,7 +196,8 @@ function FamilyForm(props: { family: FamilyView; view: FamiliesView; close: () =
         <Show when={model() && (!info() || !info()?.available)}>
           <p class="text-[0.6875rem] text-warning">
             {info() ? `No ${info()?.provider} login: ` : 'Not in the model list: '}
-            what runs on it takes the default model until there is one.
+            new conversations use the default; followers keep their model until this one is
+            available.
           </p>
         </Show>
       </div>
@@ -231,11 +254,11 @@ function FamilyForm(props: { family: FamilyView; view: FamiliesView; close: () =
           <Button
             aria-label={`Remove ${name()} family`}
             class="h-7 px-2 text-[0.75rem] text-muted-foreground hover:text-error"
-            data-agent-confirm={`Remove ${name()}? What runs on it goes back to the Ultimate family.`}
+            data-agent-confirm={`Remove ${name()}? Projects without their own definition of this family go back to the Ultimate family.`}
             disabled={pending()}
             onClick={() => apply()}
             size="sm"
-            title="What runs on it goes back to the Ultimate family"
+            title="Projects without their own definition of this family go back to the Ultimate family"
             variant="ghost"
           >
             Remove
@@ -255,7 +278,7 @@ function FamilyForm(props: { family: FamilyView; view: FamiliesView; close: () =
           class="h-7 px-3 text-[0.75rem]"
           disabled={JSON.stringify(draft()) === JSON.stringify(initial) || pending()}
           onClick={() => apply(draft())}
-          title="New conversations take it; open ones keep their model"
+          title="Conversations following this family use it on their next turn"
           size="sm"
           type="submit"
         >
@@ -267,6 +290,7 @@ function FamilyForm(props: { family: FamilyView; view: FamiliesView; close: () =
 }
 
 export function AddFamily(props: { view: FamiliesView }) {
+  const { refetch } = useFamilyRead()
   const [open, setOpen] = createSignal(false)
   const [input, setInput] = createSignal('')
   const [error, setError] = createSignal<string>()
@@ -274,7 +298,7 @@ export function AddFamily(props: { view: FamiliesView }) {
   const problem = () => {
     if (!name()) return undefined
     if (!isFamilyName(name())) return 'Lowercase letters, digits and - only'
-    if (props.view.families.some((family) => family.name === name()))
+    if (props.view.families.some((family) => family.name === name() && family.global))
       return 'There is a family of that name'
     return undefined
   }
@@ -282,12 +306,12 @@ export function AddFamily(props: { view: FamiliesView }) {
     if (!name() || problem()) return
     const view = props.view
     try {
-      await saveFamilies(view, {
-        families: {
-          ...specsOf(view),
-          [name()]: { color: colors[view.families.length % colors.length] },
-        },
+      await api.action(SaveFamiliesAction, {
+        family: name(),
+        before: null,
+        after: { color: colors[view.families.length % colors.length] },
       })
+      await refetch()
       setInput('')
       setOpen(false)
     } catch (failure) {
@@ -305,7 +329,7 @@ export function AddFamily(props: { view: FamiliesView }) {
       </PopoverTrigger>
       <PopoverContent align="end" class="w-60 p-3">
         <Form class="space-y-2">
-          <div class="section-label">New family</div>
+          <div class="section-label">New family · Everywhere on this machine</div>
           <Input
             aria-invalid={problem() ? 'true' : undefined}
             aria-label="Family identifier"

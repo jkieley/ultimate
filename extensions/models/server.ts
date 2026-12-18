@@ -3,16 +3,17 @@ import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import type { AuthEvent, AuthPrompt, AuthType } from '@earendil-works/pi-ai'
 import {
   AgentDoc,
-  configure,
   defineDoc,
   defineExtension,
   GenerationTask,
   hook,
+  LiveDoc,
   ROOT_CONVERSATION_ID,
 } from '@earendil-works/pi-durable'
 import type { ActionContext } from '../../server/actions.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
-import { Family, LoginChanged } from './api.ts'
+import { Family } from '../../shared/model-family.ts'
+import { LoginChanged } from './api.ts'
 import { implementAction } from '../../lib/actions.ts'
 import type { ActionInput } from '../../lib/actions.ts'
 import {
@@ -25,11 +26,18 @@ import {
   RefreshCatalogAction,
   SaveFamiliesAction,
   SetDefaultAction,
-  SetFamilyAction,
 } from './refs.ts'
 import type { SaveFamilies } from './refs.ts'
+import { hasLegacyFamilies, readFamilies } from '../../lib/families-settings.ts'
 import { DEFAULT_FAMILY } from '../../lib/families.shared.ts'
-import { familiesView, saveFamilies, setDefault } from './families.ts'
+import {
+  configureFamily,
+  familiesView,
+  followFamilyOnInput,
+  legacyFamiliesWarning,
+  saveFamilies,
+  setDefault,
+} from './families.ts'
 import { checkLogin, fallback, loginChecks as newLoginChecks } from './fallback.ts'
 import { inProcess } from '../../lib/errors.shared.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
@@ -91,6 +99,7 @@ function running(host: ExtensionHost, args: ActionInput<{ flowId: string }>) {
 const withoutUndefined = <T>(value: T): MutableJson<T> => JSON.parse(JSON.stringify(value))
 
 export const traceSealed = true
+export const reloadOnSettings = true
 
 const recordLoginChangeBestEffort = async (host: ActionContext['host'], provider: string) =>
   host
@@ -107,25 +116,18 @@ export const actions = {
       throw new Error('Expected families')
     return saveFamilies(host, args as SaveFamilies)
   }),
-  setFamily: implementAction(SetFamilyAction, async (args, { host, conversationId }) => {
-    const family = field(args, 'family')
-    if (family !== null && (typeof family !== 'string' || !family))
-      throw new Error('Expected family: a family name or null')
-    const id = conversationId ?? ROOT_CONVERSATION_ID
-    await host.harness().commit(async (tx) => {
-      if (!(await tx.conversation(id))) throw new Error('Unknown conversation')
-      ;(await tx.doc(Family, id)).name = family
-    }, context)
-    return null
-  }),
   setDefault: implementAction(SetDefaultAction, async (args, { host, conversationId }) => {
-    const change = await setDefault(host, text(args, 'model'))
+    const families = await setDefault(host, text(args, 'model'))
     if (conversationId !== undefined)
       await host.harness().commit(async (tx) => {
         const id = conversationId
         if (!(await tx.conversation(id))) throw new Error('Unknown conversation')
-        await configure(tx, id, change)
-        ;(await tx.doc(Family, id)).name = DEFAULT_FAMILY
+        const family = await tx.doc(Family, id)
+        family.name = DEFAULT_FAMILY
+        delete family.pinned
+        delete family.picked
+        delete family.thinking
+        if (!(await tx.doc(LiveDoc, id)).run) await configureFamily(host, tx, id, families)
       }, context)
     return null
   }),
@@ -246,7 +248,7 @@ export const actions = {
     return null
   }),
   refreshCatalog: implementAction(RefreshCatalogAction, async (_args, { host, signal }) => {
-    const { errors } = await host.modelRuntime.refresh({ allowNetwork: true, force: true, signal })
+    const { errors } = await host.refreshModelCatalog(signal)
     return {
       errors: Object.fromEntries([...errors].map(([provider, error]) => [provider, error.message])),
     }
@@ -256,7 +258,12 @@ export const actions = {
 export default function models(host: ExtensionHost) {
   const live = liveFlows(host)
   const loginChecks = host.resource('models.login-checks', newLoginChecks)
+  const loadFamilies = async () =>
+    readFamilies(host.userHome, host.projectRoot, await host.projectSettings())
+  let families: Awaited<ReturnType<typeof loadFamilies>> | undefined
   host.onOpen(async () => {
+    families = await loadFamilies()
+    if (await hasLegacyFamilies(host.userHome)) host.notice(legacyFamiliesWarning)
     await host.harness().commit(async (tx) => {
       const { flows } = await tx.doc(Logins, ROOT_CONVERSATION_ID)
       for (const [flowId, flow] of Object.entries(flows))
@@ -272,11 +279,14 @@ export default function models(host: ExtensionHost) {
       hook(GenerationTask, {
         // Pi upstream: @earendil-works/pi-durable@1.10.0 — patched transactional beforeInput hook.
         prepareInput: async ({ conversationId }, ctx) => {
+          families = await loadFamilies()
           const agent = await host.harness().snapshot(AgentDoc, conversationId, ctx)
           await checkLogin(host, conversationId, agent?.model, loginChecks)
         },
-        beforeInput: (_input, { tx, conversationId }) =>
-          fallback(host, tx, conversationId, loginChecks),
+        beforeInput: async (_input, { tx, conversationId }) => {
+          if (families) await followFamilyOnInput(host, tx, conversationId, families)
+          return fallback(host, tx, conversationId, loginChecks)
+        },
       }),
     ],
   })

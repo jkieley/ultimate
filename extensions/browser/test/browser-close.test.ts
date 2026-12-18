@@ -3,7 +3,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ExtensionHost } from '../../../server/extensions.ts'
 import { context } from '../../../server/harness.ts'
-import * as processGroup from '../../../lib/process-group.ts'
+import * as processGroup from '../../../lib/process-identity.ts'
 import browserExtension from '../server.ts'
 
 function makeMockBrowser(pid: number) {

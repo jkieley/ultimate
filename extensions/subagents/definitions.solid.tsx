@@ -29,7 +29,7 @@ import {
   writingAs,
 } from '@/sdk/solid'
 import { DEFAULT_FAMILY } from '../../lib/families.shared.ts'
-import { FamilyLabel, ModelSelect, refreshFamilies, useFamilies } from '../models/ui.solid.tsx'
+import { FamilyLabel, ModelSelect, useFamilies } from '../models/ui.solid.tsx'
 import { openSettings } from '../settings/ui.solid.tsx'
 import {
   Field,
@@ -150,7 +150,7 @@ export async function moveDefinition(name: string, family: string, discovery: Di
   if (!shown.definition) throw new Error(`${name} fails to parse: open it to fix it`)
   const scope =
     overlayScope(shown.definition.overlays, discovery) ??
-    (shown.source === 'builtin' ? (hasProjectScope(discovery) ? 'project' : 'user') : shown.source)
+    (shown.source === 'project' ? 'project' : 'user')
   const draft = { ...draftOf(shown.definition), family, model: null }
   await writingAs(writer, () =>
     api.action(SaveDefinitionAction, {
@@ -161,7 +161,6 @@ export async function moveDefinition(name: string, family: string, discovery: Di
       overlay: true,
     }),
   )
-  await refreshFamilies()
   return `${discovery.scopes[scope]}/${name}.md`
 }
 
@@ -202,10 +201,12 @@ function DefinitionLoader(props: {
   close: () => void
 }) {
   const name = untrack(() => props.name)
+  const system = useSystem()
+  const agents = () => [system()?.configuration?.agents, system()?.configuration?.settings]
   const shown = name
-    ? useAction(DefinitionAction, { name }, { conversation: ROOT, onError: keepLast })
+    ? useAction(DefinitionAction, { name }, { conversation: ROOT, onError: keepLast, on: agents })
     : undefined
-  const discovery = useAction(DefinitionsAction, null, { conversation: ROOT })
+  const discovery = useAction(DefinitionsAction, null, { conversation: ROOT, on: agents })
   const [revision, revise] = createSignal(1)
   async function changed(saved?: string) {
     const { close, show } = props
@@ -261,10 +262,7 @@ function DefinitionForm(props: {
   const [scope, setScope] = createSignal<Scope>(
     untrack(
       () =>
-        overlayScope(overlays(), props.discovery) ??
-        (source() === 'user' || (source() !== 'project' && !hasProjectScope(props.discovery))
-          ? 'user'
-          : 'project'),
+        overlayScope(overlays(), props.discovery) ?? (source() === 'project' ? 'project' : 'user'),
     ),
   )
   const [pending, setPending] = createSignal<'save' | 'delete'>()
@@ -336,7 +334,6 @@ function DefinitionForm(props: {
         frontmatter: frontmatterOf(draft),
         instructions: draft.instructions,
       })
-      await refreshFamilies()
       await writingAs(writer, () => changed(saved))
     } catch (failure) {
       setError(errorMessage(failure))
@@ -385,7 +382,7 @@ function DefinitionForm(props: {
             onClick={() => {
               setCreating(true)
               set({ name: `${name()}-copy` })
-              if (!hasProjectScope(props.discovery)) setScope('user')
+              setScope('user')
             }}
             size="sm"
             title="Start a new definition from this one"
@@ -580,13 +577,19 @@ function DefinitionForm(props: {
       </div>
       <footer class="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/70 px-5 py-3">
         <span class="section-label">Save to</span>
-        <div class="w-36">
+        <div class="w-48">
           <Segmented
             label="Destination scope"
             onChange={setScope}
             options={[
               {
+                value: 'user',
+                label: 'Everywhere',
+                title: 'Your ~/.ultimate/agents, in every project',
+              },
+              {
                 value: 'project',
+                label: 'This project',
                 disabled: !hasProjectScope(props.discovery),
                 title:
                   props.discovery.projectSetup !== 'trusted'
@@ -595,7 +598,6 @@ function DefinitionForm(props: {
                       ? "This project's .ultimate/agents is ~/.ultimate/agents"
                       : "This project's .ultimate/agents, shared with its team",
               },
-              { value: 'user', title: 'Your ~/.ultimate/agents, in every project' },
             ]}
             value={scope()}
           />

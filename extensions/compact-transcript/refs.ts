@@ -1,6 +1,21 @@
 /** Browser-safe contract for the viewer's live work summary. */
 import { actionRef } from '../../shared/extension-api.ts'
 
+/** Personal transcript preferences, applied in every project. */
+export type TranscriptPreferences = { enabled: boolean; narrator: boolean }
+
+/** Read both saved transcript preferences. */
+export const PreferencesAction = actionRef<null, TranscriptPreferences>(
+  'compact-transcript',
+  'preferences',
+)
+
+/** Save one preference, or flip it against the current saved value. */
+export const SetPreferenceAction = actionRef<
+  { key: keyof TranscriptPreferences; value: boolean | 'toggle' },
+  null
+>('compact-transcript', 'setPreference')
+
 /** A bounded description of a thinking or tool step. */
 export type NarrateStep = {
   kind: 'thinking' | 'tool'

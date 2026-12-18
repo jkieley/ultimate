@@ -1,17 +1,18 @@
 import { Zap } from '@lucide/solid'
 import { createSignal, Show } from 'solid-js'
 import { Switch } from '@/components/ui/switch.solid.tsx'
-import { api, cn, errorMessage, ROOT, useAction } from '@/sdk/solid'
+import { api, cn, errorMessage } from '@/sdk/solid'
 import { modelIdOf } from '../models/ui.solid.tsx'
 import type { FastModeProps } from '../models/ui.solid.tsx'
 import { fastProvider } from './providers.shared.ts'
-import { SetAction, StatusAction } from './refs.ts'
+import { SetAction } from './refs.ts'
+import { useFastStatus } from './ultra-fast.solid.tsx'
 
 export function FastToggle(props: FastModeProps) {
   return (
     <Show when={fastProvider(props.model) && props.model} keyed>
       {(model) => {
-        const status = useAction(StatusAction, null, { conversation: ROOT, focus: true })
+        const status = useFastStatus()
         const [error, setError] = createSignal<string>()
         const [pending, setPending] = createSignal(false)
         const editing = () => !!props.setFamilyFast

@@ -3,8 +3,11 @@ import { join } from 'node:path'
 import { defineExtension } from '@earendil-works/pi-durable'
 import { implementAction } from '../../lib/actions.ts'
 import { contractOutline } from '../../lib/api-files.ts'
+import { updateJson } from '../../lib/json-file.ts'
+import type { JsonObject } from '@earendil-works/pi-durable'
 import {
   extensionLists,
+  readSettings,
   toggleExtension,
   updateSettings,
   userSettingsPath,
@@ -40,13 +43,11 @@ export const actions: Record<string, ExtensionAction> = {
       throw new Error('Expected name, enabled boolean, and scope project or user')
     if (args.scope === 'project' && (await host.projectSetup()).decision !== true)
       throw new Error("Choose this project's local setup before changing project extensions")
-    const path = join(
-      args.scope === 'project' ? host.projectRoot : host.userHome,
-      '.ultimate/settings.json',
-    )
-    await updateSettings(path, (value) =>
-      toggleExtension(extensionLists(value), args.name as string, args.enabled as boolean),
-    )
+    const toggle = (value: JsonObject) =>
+      toggleExtension(extensionLists(value), args.name as string, args.enabled as boolean)
+    if (args.scope === 'project')
+      await updateJson(join(host.projectRoot, '.ultimate/settings.json'), readSettings, toggle)
+    else await updateSettings(userSettingsPath(host.userHome), toggle)
     await host.reloadExtensions()
     return { ok: true }
   }),

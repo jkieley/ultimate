@@ -35,6 +35,7 @@ it('reports a new HEAD after a commit that only touches files no source watcher 
     build: () => ({ id: 'test' }),
     draining: () => undefined,
     modelRuntime: { refresh: async () => {} },
+    modelCatalogFiles: [],
   } as unknown as PreparedHost
   const viteIgnoresGitAndThisCommitTouchesNothingElseWatched: Watch = (attach) =>
     attach({ add: () => {}, on: () => {}, off: () => {} } as unknown as Parameters<

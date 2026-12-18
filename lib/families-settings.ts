@@ -1,37 +1,18 @@
-import { join, resolve } from 'node:path'
+import { lstat, open, readFile, unlink } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { JsonObject } from '@earendil-works/pi-durable'
 import { mergeFamilies, parseFamilies } from './families.shared.ts'
 import type { Families } from './families.shared.ts'
-import { readJson, updateJson } from './json-file.ts'
-import { decisionRoot, projectSettings } from './project-setup.ts'
-import { readSettings, userSettingsPath } from './settings.ts'
+import { errnoCode, ignoring, isMissing } from './errors.shared.ts'
+import { projectSettings } from './project-setup.ts'
+import { readSettings, updateSettings, userSettingsPath } from './settings.ts'
 
-export const familiesPath = (userHome: string) => join(userHome, '.ultimate/model-families.json')
-
-type Stored = { recent?: unknown; projects?: Record<string, unknown> }
+const legacyPath = (userHome: string) => join(userHome, '.ultimate/model-families.json')
 type Layer = ReturnType<typeof parseFamilies>
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value)
-
-export function projectKey(projectRoot: string) {
-  try {
-    return decisionRoot(projectRoot)
-  } catch {
-    return resolve(projectRoot)
-  }
-}
-
-async function readStored(path: string): Promise<Stored> {
-  const value = await readJson<unknown>(path, {})
-  if (!isObject(value)) throw new Error(`${path} must be a JSON object`)
-  return value
-}
 
 export type FamilyLayers = {
   user: Layer
-  base: Layer
-  from: 'project' | 'recent' | 'builtin'
+  userSettings: JsonObject
   project: Layer
   errors: string[]
 }
@@ -52,32 +33,23 @@ export async function readFamilyLayers(
       return parseFamilies(undefined)
     }
   }
-  const stored = await readStored(familiesPath(userHome)).catch((error: unknown): Stored => {
-    errors.push(String(error))
-    return {}
-  })
   const user = await readSettings(userSettingsPath(userHome)).catch(
     (error: unknown): JsonObject => {
       errors.push(`${userSettingsPath(userHome)}: ${String(error)}`)
       return {}
     },
   )
-  const own = isObject(stored.projects) ? stored.projects[projectKey(projectRoot)] : undefined
-  const from = own !== undefined ? 'project' : stored.recent !== undefined ? 'recent' : 'builtin'
+  const project =
+    settings ?? (await projectSettings(projectRoot, userHome, (error) => errors.push(error)))
   return {
     user: parseLayerOrReportEmpty(user.modelFamilies, 'user settings: modelFamilies'),
-    base: parseLayerOrReportEmpty(own ?? stored.recent, `${familiesPath(userHome)} (${from})`),
-    from,
-    project: parseLayerOrReportEmpty(
-      (settings ?? (await projectSettings(projectRoot, userHome))).modelFamilies,
-      'project settings: modelFamilies',
-    ),
+    userSettings: user,
+    project: parseLayerOrReportEmpty(project.modelFamilies, 'project settings: modelFamilies'),
     errors,
   }
 }
 
-export const mergeLayers = ({ user, base, from, project }: FamilyLayers) =>
-  from === 'project' ? mergeFamilies(user, project, base) : mergeFamilies(user, base, project)
+export const mergeLayers = ({ user, project }: FamilyLayers) => mergeFamilies(user, project)
 
 export async function readFamilies(
   userHome: string,
@@ -87,13 +59,41 @@ export async function readFamilies(
   return mergeLayers(await readFamilyLayers(userHome, projectRoot, settings))
 }
 
-export async function writeFamilies(userHome: string, projectRoot: string, value: JsonObject) {
-  parseFamilies(value)
-  await updateJson(familiesPath(userHome), readStored, (stored) => {
-    stored.recent ??= value
-    stored.projects = {
-      ...(isObject(stored.projects) ? stored.projects : {}),
-      [projectKey(projectRoot)]: value,
+export const hasLegacyFamilies = async (userHome: string) =>
+  (await lstat(legacyPath(userHome)).catch(ignoring(isMissing))) !== undefined
+
+export async function migrateLegacyFamilies(
+  userHome: string,
+  approve: (legacy: unknown, shared: JsonObject['modelFamilies']) => JsonObject,
+) {
+  const path = legacyPath(userHome)
+  const archive = `${path}.legacy`
+  const original = await readFile(path)
+  const unchanged = async (file: string) => (await readFile(file)).equals(original)
+  const backup = await open(archive, 'wx', 0o600).catch(
+    ignoring((error) => errnoCode(error) === 'EEXIST'),
+  )
+  if (backup) {
+    try {
+      await backup.writeFile(original)
+      await backup.sync()
+    } finally {
+      await backup.close()
     }
+  } else if (!(await lstat(archive)).isFile() || !(await unchanged(archive))) {
+    throw new Error(
+      `${archive} contains a different backup; preserve it under another name before migrating`,
+    )
+  }
+  await updateSettings(userSettingsPath(userHome), (settings) => {
+    const approved = approve(JSON.parse(original.toString('utf8')), settings.modelFamilies)
+    parseFamilies(approved)
+    settings.modelFamilies = approved
   })
+  if (!(await unchanged(path)))
+    throw new Error(
+      `${path} changed during migration. Stop older hosts and reconcile it with ${archive} before removing it`,
+    )
+  await unlink(path)
+  return archive
 }

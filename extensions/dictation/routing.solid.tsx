@@ -1,5 +1,13 @@
 import { createEffect, createRoot, createSignal, onSettled } from 'solid-js'
-import { api, formatKeys, holdEscape, registerShortcut, ROOT, useAction } from '@/sdk/solid'
+import {
+  api,
+  formatKeys,
+  holdEscape,
+  registerShortcut,
+  ROOT,
+  useAction,
+  useSystem,
+} from '@/sdk/solid'
 import { inProcess } from '../../lib/errors.shared.ts'
 import { capture } from './capture.web.ts'
 import type { Sink, Take } from './capture.web.ts'
@@ -8,7 +16,11 @@ import type { DictationSettings } from './refs.ts'
 import { createTalk } from './talk.web.ts'
 
 const settings = createRoot(() => {
-  const stored = useAction(SettingsAction, null, { conversation: ROOT, focus: true })
+  const system = useSystem()
+  const stored = useAction(SettingsAction, null, {
+    conversation: ROOT,
+    on: () => system()?.configuration?.settings,
+  })
   const [pending, setPending] = createSignal<Partial<DictationSettings>>({})
   const read = <K extends keyof DictationSettings>(key: K, initial: DictationSettings[K]) =>
     pending()[key] ?? stored.data()?.[key] ?? initial

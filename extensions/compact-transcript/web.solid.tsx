@@ -6,6 +6,7 @@ import {
   getOwner,
   onCleanup,
   runWithOwner,
+  Show,
 } from 'solid-js'
 import type { Accessor } from 'solid-js'
 import { Switch } from '@/components/ui/switch.solid.tsx'
@@ -14,10 +15,11 @@ import {
   cn,
   CompactEnabled,
   defineWebExtension,
-  getUiState,
+  errorMessage,
   provide,
-  setUiState,
-  useExtensionUiState,
+  ROOT,
+  useAction,
+  useSystem,
   WorkNarrator,
   writingAs,
 } from '@/sdk/solid'
@@ -25,12 +27,17 @@ import type { WorkNarratorInput } from '@/sdk/solid'
 import { inProcess, isAborted, keepLast } from '../../lib/errors.shared.ts'
 import { deadline } from '../../lib/timers.shared.ts'
 import { openSettings, settingsSection } from '../settings/ui.solid.tsx'
-import { NarrateAction } from './refs.ts'
+import { NarrateAction, PreferencesAction, SetPreferenceAction } from './refs.ts'
+import type { TranscriptPreferences } from './refs.ts'
 import { sanitizeNarratorRequest } from './scrub.shared.ts'
 
-const enabledState = () => useExtensionUiState('enabled', true)
-const narratorState = () => useExtensionUiState('narrator', true)
-const enabledKey = 'ext.compact-transcript.enabled'
+function usePreferences() {
+  const system = useSystem()
+  return useAction(PreferencesAction, null, {
+    conversation: ROOT,
+    on: () => system()?.configuration?.settings,
+  })
+}
 const settledLines = new Map<string, string>()
 const [lineVersion, bumpLineVersion] = createRoot(() => createSignal(0))
 
@@ -51,9 +58,8 @@ function trigger({ runKey, steps, thinking }: WorkNarratorInput) {
 }
 
 function useWorkNarrator(input: Accessor<WorkNarratorInput>) {
-  const [enabled] = enabledState()
-  const [narrator] = narratorState()
-  const visible = createMemo(() => enabled() && narrator())
+  const preferences = usePreferences()
+  const visible = createMemo(() => preferences.data()?.enabled && preferences.data()?.narrator)
   const key = createMemo(() => keyOf(input()))
   const active = createMemo(() => (visible() && input().working ? key() : undefined))
   const [live, setLive] = createSignal<{ key: string; line: string }>()
@@ -148,26 +154,54 @@ function useWorkNarrator(input: Accessor<WorkNarratorInput>) {
 }
 
 function Summary() {
-  const [enabled] = enabledState()
-  const [narrator] = narratorState()
-  return <>{enabled() ? (narrator() ? 'On' : 'On · narrator off') : 'Off'}</>
+  const preferences = usePreferences()
+  return (
+    <>
+      {preferences.data()?.enabled === false
+        ? 'Off'
+        : preferences.data()?.narrator === false
+          ? 'On · narrator off'
+          : 'On'}
+    </>
+  )
 }
 
 function Settings() {
-  const enabled = enabledState()
-  const narrator = narratorState()
+  const preferences = usePreferences()
+  const [pending, setPending] = createSignal(false)
+  const [error, setError] = createSignal<string>()
+  const enabled = () => preferences.data()?.enabled ?? true
+  const narrator = () => preferences.data()?.narrator ?? true
+  async function save(key: keyof TranscriptPreferences, value: boolean) {
+    setPending(true)
+    setError(undefined)
+    try {
+      await api.action(SetPreferenceAction, { key, value }, { conversationId: ROOT })
+      await preferences.refetch()
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setPending(false)
+    }
+  }
   return (
     <div class="flex max-w-xl flex-col gap-3 px-3">
       <label class="flex items-start justify-between gap-4">
         <span class="flex flex-col gap-0.5">
           <span class="text-[0.7813rem]">Fold work</span>
           <span class="text-[0.7188rem] leading-snug text-muted-foreground/80">
-            Tool calls and thinking fold into one line above each answer, in every conversation.
+            Tool calls and thinking fold into one line above each answer, in every project.
           </span>
         </span>
-        <Switch aria-label="Compact transcript" bind={enabled} class="mt-0.5" />
+        <Switch
+          aria-label="Compact transcript"
+          checked={enabled()}
+          onCheckedChange={(value) => void save('enabled', value)}
+          disabled={pending() || !preferences.data()}
+          class="mt-0.5"
+        />
       </label>
-      <label class={cn('flex items-start justify-between gap-4', !enabled[0]() && 'opacity-50')}>
+      <label class={cn('flex items-start justify-between gap-4', !enabled() && 'opacity-50')}>
         <span class="flex flex-col gap-0.5">
           <span class="text-[0.7813rem]">Live work summary</span>
           <span class="text-[0.7188rem] leading-snug text-muted-foreground/80">
@@ -176,11 +210,19 @@ function Settings() {
         </span>
         <Switch
           aria-label="Live work summary"
-          bind={narrator}
+          checked={narrator()}
+          onCheckedChange={(value) => void save('narrator', value)}
           class="mt-0.5"
-          disabled={!enabled[0]()}
+          disabled={pending() || !enabled() || !preferences.data()}
         />
       </label>
+      <Show when={error() || preferences.error()?.message}>
+        {(message) => (
+          <p role="alert" class="text-[0.7188rem] text-error">
+            {message()}
+          </p>
+        )}
+      </Show>
     </div>
   )
 }
@@ -228,7 +270,10 @@ export default defineWebExtension({
     ],
   },
   provides: [
-    provide(CompactEnabled, () => enabledState()[0]),
+    provide(CompactEnabled, () => {
+      const preferences = usePreferences()
+      return () => preferences.data()?.enabled ?? true
+    }),
     provide(WorkNarrator, useWorkNarrator),
     settingsSection({
       id: 'compact-transcript',
@@ -243,7 +288,13 @@ export default defineWebExtension({
       id: 'compact-transcript.toggle',
       title: 'Toggle compact transcript',
       group: 'Ultimate',
-      run: () => setUiState(enabledKey, !(getUiState(enabledKey) ?? true)),
+      run: async () => {
+        await api.action(
+          SetPreferenceAction,
+          { key: 'enabled', value: 'toggle' },
+          { conversationId: ROOT },
+        )
+      },
     },
     {
       id: 'compact-transcript.settings',

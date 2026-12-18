@@ -32,6 +32,7 @@ import { addCheckout, listWorktrees, treePath } from './tree.ts'
 import type { Landed, LanderEntry, LanderOutcome, QueueEntry, WorkspaceIndex } from './types.ts'
 import { LanderLog } from './entries.shared.ts'
 import { restartBadge, restartLine } from './restart.shared.ts'
+import { recordLandedCore } from './rollout.ts'
 import { LanderReportEntry } from './refs.ts'
 
 const recentSubmitCardOutcomeLimit = 50
@@ -565,14 +566,31 @@ export function createLander(
   const landedReport = async (run: LandRun, settings: Settings, landed: Landed, sha: string) => {
     const pushed = await push(run, settings, sha)
     if (pushed.retry) return pushed.retry
-    const intoHostClone = (await realpath(run.entry.source)) === (await realpath(host.ultimateRoot))
+    const intoHostClone =
+      (await realpath(run.entry.source)) === (await realpath(host.ultimateRoot)) &&
+      (await git(run.entry.source, 'rev-parse', 'HEAD')) === sha
     const needsRestart = intoHostClone && restartNeeded(landed.paths)
     let installFailed: string | undefined
     if (intoHostClone && (await installOwed(host.ultimateRoot))) {
       await step(run, 'installing packages into the host clone')
       installFailed = await installOwedPackages(host.ultimateRoot).then(() => undefined, failure)
     }
-    const restartsItself = needsRestart && !installFailed && !process.env.ULTIMATE_INSTANCE_OWNER
+    let rollout = false
+    if (
+      intoHostClone &&
+      landed.base !== sha &&
+      !installFailed &&
+      !process.env.ULTIMATE_INSTANCE_OWNER
+    ) {
+      try {
+        rollout = await recordLandedCore(host.ultimateRoot, sha, true)
+      } catch (error) {
+        host.notice(
+          `Could not schedule the landed core restart; restart manually: ${failure(error)}`,
+        )
+      }
+    }
+    const restartsItself = needsRestart && rollout
     return commitLandingOutcome(
       run,
       [
@@ -854,7 +872,14 @@ export function createLander(
               const checkoutHoldingTargetBranch = (await listWorktrees(source)).find(
                 (tree) => tree.branch === target,
               )?.path
-              if (checkoutHoldingTargetBranch)
+              if (checkoutHoldingTargetBranch) {
+                if (
+                  !process.env.ULTIMATE_INSTANCE_OWNER &&
+                  (await realpath(checkoutHoldingTargetBranch)) ===
+                    (await realpath(host.ultimateRoot)) &&
+                  source === (await realpath(host.ultimateRoot))
+                )
+                  await recordLandedCore(host.ultimateRoot, integrated, false)
                 await rewriteTree(
                   checkoutHoldingTargetBranch,
                   'merge',
@@ -862,7 +887,7 @@ export function createLander(
                   '--ff-only',
                   integrated,
                 )
-              else await git(source, 'update-ref', `refs/heads/${target}`, integrated, base)
+              } else await git(source, 'update-ref', `refs/heads/${target}`, integrated, base)
             } catch (error) {
               refused = failure(error)
             }

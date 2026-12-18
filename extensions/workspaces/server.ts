@@ -1,4 +1,3 @@
-import { realpath } from 'node:fs/promises'
 import { parseConversationId } from '../../lib/ids.shared.ts'
 import type { JsonValue } from '@earendil-works/chord/json'
 import { onCommit } from '../../lib/commits.ts'
@@ -19,12 +18,10 @@ import { implementAction } from '../../lib/actions.ts'
 import { hostDefault } from '../../lib/agents.ts'
 import type { ActionInput } from '../../lib/actions.ts'
 import { git, isolatable } from '../../lib/git.ts'
-import { installedSince, installOwed } from '../../lib/packages.ts'
 import type { ActionContext } from '../../server/actions.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
-import { DEFAULT_DRAIN_TIMEOUT_MS } from '../../shared/protocol.ts'
 import { ConversationsApi, Release } from '../conversations/api.ts'
-import { Branches, CheckCache, WorkspacesApi } from './api.ts'
+import { Branches, CheckCache, LandingRestartGate, WorkspacesApi } from './api.ts'
 import {
   GithubAction,
   InfoAction,
@@ -38,6 +35,7 @@ import {
 import type { GithubRepo } from './refs.ts'
 import { githubRepo, readGithubRepo } from '../../lib/project-identity.ts'
 import { sweepChecks } from './lander.ts'
+import { landingOwnsRestart, watchLandedCore } from './rollout.ts'
 import { landingPending, Workspaces, workspaces } from './workspaces.ts'
 import { rebuiltOnOpen } from '../../lib/errors.shared.ts'
 export const order = -200
@@ -131,29 +129,10 @@ export const actions = {
     return serviceFor(host).discard(workspaceId(args), context)
   },
 }
-export async function restartAfterLanding(
-  host: Pick<
-    ExtensionHost,
-    'projectRoot' | 'ultimateRoot' | 'coreChanged' | 'system' | 'restart' | 'notice'
-  >,
-) {
-  if (process.env.ULTIMATE_INSTANCE_OWNER) return
-  if ((await realpath(host.projectRoot)) !== (await realpath(host.ultimateRoot))) return
-  if (await installOwed(host.ultimateRoot)) return
-  const stale =
-    host.coreChanged() ||
-    (await installedSince(host.ultimateRoot, Date.parse(host.system().process.startedAt)))
-  if (!stale) return
-  const error = await host.restart(async () => {}, {
-    drain: { timeoutMs: DEFAULT_DRAIN_TIMEOUT_MS, reason: 'Restarting for landed core changes' },
-  })
-  if (!error.startsWith('A core swap is already in progress'))
-    host.notice(`Restart after landing failed: ${error}`)
-}
-
 export default function workspaceExtension(host: ExtensionHost) {
   host.want(Branches)
   host.want(CheckCache)
+  host.want(LandingRestartGate)
   const conversations = host.need(ConversationsApi)
   const service = serviceFor(host)
   host.implement(WorkspacesApi, {
@@ -161,22 +140,9 @@ export default function workspaceExtension(host: ExtensionHost) {
     git,
     doc: Workspaces,
     landingPending,
+    landingOwnsRestart: () => landingOwnsRestart(host.ultimateRoot),
   })
   host.implement(Release, { release: (ids, caller) => service.release(ids, caller) })
-  if (!process.env.ULTIMATE_INSTANCE_OWNER)
-    host.react(
-      'restart-landed',
-      [SubmissionLanded],
-      async () => {
-        rebuiltOnOpen(
-          'a new core boots on the landed code, and restarts are idempotent',
-          restartAfterLanding(host).catch((error: unknown) =>
-            host.notice(`Restart after landing: ${String(error)}`),
-          ),
-        )
-      },
-      { from: 'now' },
-    )
   const resume = () =>
     service.resume(context).catch((error: unknown) => {
       host.notice(`Lander resume failed: ${String(error)}`)
@@ -222,6 +188,10 @@ export default function workspaceExtension(host: ExtensionHost) {
       host.notice(`Lander check sweep failed: ${String(error)}`)
     })
     await resume()
+    await watchLandedCore(host, opened, async () => {
+      const index = await host.harness().snapshot(Workspaces, ROOT_CONVERSATION_ID, context)
+      return !!index?.queue.some((entry) => entry.state === 'landing')
+    })
   })
   return defineExtension({
     name: 'workspaces',

@@ -3,7 +3,7 @@ import { temp, removeTemp } from './helpers.ts'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { acquireLock, readOwner, retireStorageOwner, alive } from '../lib/lock.ts'
-import * as processes from '../lib/process-group.ts'
+import * as processes from '../lib/process-identity.ts'
 
 const directories: string[] = []
 const locks: Awaited<ReturnType<typeof acquireLock>>[] = []

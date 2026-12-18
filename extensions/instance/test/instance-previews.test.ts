@@ -19,7 +19,7 @@ import instance, {
 import { fauxProvider } from '@earendil-works/pi-ai/providers/faux'
 import { prepareHarness } from '../../../server/harness.ts'
 import { saveDefinition } from '../../../lib/agents.ts'
-import { writeFamilies } from '../../../lib/families-settings.ts'
+import { updateSettings, userSettingsPath } from '../../../lib/settings.ts'
 import { writeJson } from '../../../lib/json-file.ts'
 import { until } from '../../../test/helpers.ts'
 import { at, label } from '../links.web.ts'
@@ -114,7 +114,7 @@ it('isolates preview cloud environment and host identity', () => {
 })
 
 // Regression: preview clicks moved an agent in a linked ~/.ultimate/agents/*.md and saved a linked
-// model-families.json, both kept in the user's dotfiles repository.
+// settings.json, both kept in the user's dotfiles repository.
 it("keeps a preview's agent and family writes out of the user's linked config", async () => {
   const root = await mkdtemp(join(tmpdir(), 'ultimate-preview-user-'))
   homes.push(root)
@@ -123,9 +123,9 @@ it("keeps a preview's agent and family writes out of the user's linked config", 
   await mkdir(join(dotfiles, 'agents'), { recursive: true })
   await mkdir(join(user, '.ultimate/agents'), { recursive: true })
   await writeFile(join(dotfiles, 'agents/helper.md'), agent)
-  await writeFile(join(dotfiles, 'model-families.json'), '{}\n')
+  await writeFile(join(dotfiles, 'settings.json'), '{}\n')
   await symlink(join(dotfiles, 'agents/helper.md'), join(user, '.ultimate/agents/helper.md'))
-  await symlink(join(dotfiles, 'model-families.json'), join(user, '.ultimate/model-families.json'))
+  await symlink(join(dotfiles, 'settings.json'), join(user, '.ultimate/settings.json'))
 
   await seedUserHome(user, copy)
   const runtime = await ModelRuntime.create()
@@ -137,12 +137,14 @@ it("keeps a preview's agent and family writes out of the user's linked config", 
     { description: 'Moved' },
     'Help.',
   )
-  await writeFamilies(copy, root, {})
+  await updateSettings(userSettingsPath(copy), (settings) => {
+    settings.modelFamilies = { families: { tiny: { fast: true } } }
+  })
 
   expect(await readFile(join(dotfiles, 'agents/helper.md'), 'utf8')).toBe(agent)
-  expect(await readFile(join(dotfiles, 'model-families.json'), 'utf8')).toBe('{}\n')
+  expect(await readFile(join(dotfiles, 'settings.json'), 'utf8')).toBe('{}\n')
   expect(await readFile(join(copy, '.ultimate/agents/helper.md'), 'utf8')).toContain('Moved')
-  expect(await readFile(join(copy, '.ultimate/model-families.json'), 'utf8')).toContain('recent')
+  expect(await readFile(join(copy, '.ultimate/settings.json'), 'utf8')).toContain('modelFamilies')
   // Every preview and the host pick Tailscale ports in one registry, even one the preview creates.
   await writeJson(join(copy, '.ultimate/tailscale.json'), { ports: {} })
   expect(await readFile(join(user, '.ultimate/tailscale.json'), 'utf8')).toContain('ports')

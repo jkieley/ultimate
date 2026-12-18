@@ -32,11 +32,7 @@ export function ModelControl() {
   const families = useFamilies()
   const models = useModels()
   const gone = () => !!models() && !!current.ref() && !current.model()
-  const family = createMemo(() =>
-    gone()
-      ? undefined
-      : familyOf(families(), current.ref(), current.thinking(), current.recorded()),
-  )
+  const family = createMemo(() => (gone() ? undefined : familyOf(families(), current.recorded())))
   const moveTo = createMemo(() => {
     if (!gone() || !current.byId) return undefined
     const named = families()?.families.find(

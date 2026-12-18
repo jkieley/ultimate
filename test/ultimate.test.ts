@@ -11,6 +11,7 @@ import { configure, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
 import type { ConversationId } from '@earendil-works/pi-durable'
 import { context } from '../server/harness.ts'
 import { Metadata } from '../server/metadata.ts'
+import { Family } from '../shared/model-family.ts'
 import { Messages } from '../extensions/messages/api.ts'
 import { Branch } from '../extensions/lineage/api.ts'
 import { Standing } from '../extensions/subagents/api.ts'
@@ -459,10 +460,10 @@ it('keeps a model whose login check is pending or failed, and never trades a sub
   const runtime = f.server.host.modelRuntime
   // omarchy-config, 2026-10-26: a Claude Code login the snapshot briefly lost switched @ultimate to a paid API key.
   // A fresh check that still finds the login, or that fails, is no evidence: the model stays and nothing is said.
-  await f.server.harness.commit(
-    (tx) => configure(tx, dice, { model: { provider: 'openrouter', modelId: dead } }),
-    context,
-  )
+  await f.server.harness.commit(async (tx) => {
+    await configure(tx, dice, { model: { provider: 'openrouter', modelId: dead } })
+    Object.assign(await tx.doc(Family, dice), { name: null, pinned: true })
+  }, context)
   const check = vi
     .spyOn(runtime, 'checkAuth')
     .mockRejectedValue(new Error('claude auth status timed out'))

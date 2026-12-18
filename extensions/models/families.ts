@@ -1,26 +1,31 @@
 import { clampThinkingLevel } from '@earendil-works/pi-ai'
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { AgentDoc, configure } from '@earendil-works/pi-durable'
-import type { JsonObject } from '@earendil-works/pi-durable'
+import type { ConversationId, JsonObject, Tx } from '@earendil-works/pi-durable'
 import type { ExtensionHost } from '../../server/extensions.ts'
-import { agentDefinitions } from '../../lib/agents.ts'
+import { agentDefinitions, defaultAgent, hasLogin, previewModel } from '../../lib/agents.ts'
 import {
   agentUser,
   BUILTIN_FAMILIES,
   DEFAULT_FAMILY,
   definitionRuns,
   FEATURES,
+  isFamilyName,
   mergeFamilies,
   parseFamilies,
   RECOMMENDED_THINKING,
   refName,
   refOf,
 } from '../../lib/families.shared.ts'
-import type { Families, Feature, FamilySpec, ModelRef } from '../../lib/families.shared.ts'
-import { mergeLayers, readFamilyLayers, writeFamilies } from '../../lib/families-settings.ts'
-import { readSettings, updateSettings, userSettingsPath } from '../../lib/settings.ts'
+import type { Families, Feature } from '../../lib/families.shared.ts'
+import {
+  hasLegacyFamilies,
+  mergeLayers,
+  readFamilyLayers,
+  readFamilies,
+} from '../../lib/families-settings.ts'
+import { updateSettings, userSettingsPath } from '../../lib/settings.ts'
 import type { FamiliesView, FamilyUser, SaveFamilies } from './refs.ts'
-import { Family } from './api.ts'
+import { Family } from '../../shared/model-family.ts'
 
 const featurePinsInSettings: Record<
   Feature,
@@ -55,24 +60,17 @@ const piDefault = (host: Pick<ExtensionHost, 'settings'>) => {
   }
 }
 
-async function read(host: ExtensionHost) {
+export const legacyFamiliesWarning =
+  'Older per-project families in ~/.ultimate/model-families.json are not used. Review and migrate them before removing that file.'
+
+export async function familiesView(host: ExtensionHost): Promise<FamiliesView> {
   const project = await host.projectSettings()
   const layers = await readFamilyLayers(host.userHome, host.projectRoot, project)
   const config = mergeLayers(layers)
   const { definitions } = await agentDefinitions(host)
-  return { project, layers, config, definitions }
-}
-
-export async function familiesView(host: ExtensionHost): Promise<FamiliesView> {
-  const { project, layers, config, definitions } = await read(host)
-  const user: JsonObject = await readSettings(userSettingsPath(host.userHome))
+  const user = layers.userSettings
   const pi = piDefault(host)
-  const own = layers.from === 'project' ? layers.base.families : {}
-  const teamFieldNotOverridden = (name: string) =>
-    Object.entries(layers.project.families[name] ?? {}).some(
-      ([field, value]) =>
-        value !== undefined && own[name]?.[field as keyof FamilySpec] === undefined,
-    )
+  const global = mergeFamilies(layers.user).families
   const families = Object.entries(config.families).map(([name, spec]) => {
     const follows = name === DEFAULT_FAMILY && !spec.model && pi.model
     return {
@@ -80,7 +78,8 @@ export async function familiesView(host: ExtensionHost): Promise<FamiliesView> {
       ...spec,
       ...(follows ? { follows: refName(pi.model!), followsThinking: pi.thinking } : {}),
       builtin: Object.hasOwn(BUILTIN_FAMILIES, name),
-      ...(teamFieldNotOverridden(name) ? { project: true as const } : {}),
+      global: Object.hasOwn(global, name) ? global[name] : null,
+      overrides: familyFields.filter((key) => layers.project.families[name]?.[key] !== undefined),
     }
   })
   const agents: FamilyUser[] = definitions.map((definition) => {
@@ -128,37 +127,94 @@ export async function familiesView(host: ExtensionHost): Promise<FamiliesView> {
   return {
     families,
     users: [...agents, ...features],
-    assign: layers.base.assign,
-    from: layers.from,
-    errors: layers.errors,
+    assign: layers.user.assign,
+    pi: {
+      ...(pi.model ? { model: refName(pi.model) } : {}),
+      ...(pi.thinking ? { thinking: pi.thinking } : {}),
+    },
+    errors: [
+      ...layers.errors,
+      ...((await hasLegacyFamilies(host.userHome)) ? [legacyFamiliesWarning] : []),
+    ],
   }
 }
 
-function familyOverridesOnly(families: SaveFamilies['families'], defaults: Families['families']) {
-  const saved: Record<string, FamilySpec> = {}
-  for (const [name, spec] of Object.entries(families)) {
-    const builtin = Object.hasOwn(defaults, name) ? defaults[name] : undefined
-    const own: FamilySpec = {
-      model: spec.model,
-      thinking: spec.thinking,
-      color: spec.color,
-      fast: spec.fast,
+const familyFields = ['model', 'thinking', 'color', 'fast'] as const
+const changedSinceOpen = (field: string) =>
+  new Error(`${field} changed since you opened it. Reopen Settings and try again`)
+
+function editFamily(settings: JsonObject, args: Extract<SaveFamilies, { family: string }>) {
+  const { family, before, after } = args
+  if (typeof family !== 'string' || !isFamilyName(family))
+    throw new Error('Use a family name with lowercase letters, digits and -')
+  const spec = (value: unknown) =>
+    value === null ? null : parseFamilies({ families: { [family]: value } }).families[family]
+  const previous = spec(before)
+  const next = spec(after)
+  const user = parseFamilies(settings.modelFamilies)
+  const global = mergeFamilies(user).families
+  const current = Object.hasOwn(global, family) ? global[family] : null
+  if (!!previous !== !!current) throw changedSinceOpen(family)
+  const layer = (settings.modelFamilies ??= {}) as JsonObject
+  const families = (layer.families ??= {}) as JsonObject
+  if (!next) {
+    if (!previous || Object.hasOwn(BUILTIN_FAMILIES, family))
+      throw new Error('Only a personal custom family can be removed')
+    if (familyFields.some((key) => previous[key] !== current?.[key])) throw changedSinceOpen(family)
+    delete families[family]
+    return
+  }
+  const saved = Object.hasOwn(families, family) ? (families[family] as JsonObject) : {}
+  for (const key of familyFields) {
+    if (previous?.[key] === next[key]) continue
+    if (previous?.[key] !== current?.[key]) throw changedSinceOpen(`${family}.${key}`)
+    const value = next[key]
+    if (value === undefined) delete saved[key]
+    else saved[key] = value
+  }
+  families[family] = saved
+}
+
+function editAssignment(
+  settings: JsonObject,
+  project: JsonObject,
+  args: Extract<SaveFamilies, { feature: Feature }>,
+) {
+  const { feature, before, pin, after } = args
+  if (typeof feature !== 'string' || !Object.hasOwn(FEATURES, feature))
+    throw new Error('Pick Summaries or Previews')
+  const setting = featurePinsInSettings[feature]
+  if (
+    setting.read(project) !== undefined ||
+    Object.hasOwn(parseFamilies(project.modelFamilies).assign, feature)
+  )
+    throw new Error(`${FEATURES[feature].label} is set by this project's settings`)
+  const user = parseFamilies(settings.modelFamilies)
+  if (typeof after !== 'string' || !Object.hasOwn(mergeFamilies(user).families, after))
+    throw new Error('Pick a family available everywhere on this machine')
+  if (before !== (user.assign[feature] ?? null) || pin !== (pinned(setting.read(settings)) ?? null))
+    throw changedSinceOpen(FEATURES[feature].label)
+  const layer = (settings.modelFamilies ??= {}) as JsonObject
+  const assign = (layer.assign ??= {}) as JsonObject
+  assign[feature] = after
+  if (feature === 'summaries') delete settings.summaryModel
+  if (feature === 'preview') {
+    const instance = settings.instance
+    if (instance && typeof instance === 'object' && !Array.isArray(instance)) {
+      delete instance.model
+      if (!Object.keys(instance).length) delete settings.instance
     }
-    const changed = Object.fromEntries(
-      Object.entries(own).filter(
-        ([key, value]) =>
-          value !== undefined && (!builtin || builtin[key as keyof FamilySpec] !== value),
-      ),
-    )
-    if (!builtin || Object.keys(changed).length) saved[name] = changed
   }
-  return saved
 }
 
-function omitEmptySettings(value: { families: object; assign: object }): JsonObject {
-  return Object.fromEntries(
-    Object.entries(value).filter(([, part]) => Object.keys(part).length),
-  ) as JsonObject
+export async function saveFamilies(host: ExtensionHost, args: SaveFamilies) {
+  const project = 'feature' in args ? await host.projectSettings() : undefined
+  await updateSettings(userSettingsPath(host.userHome), (settings) => {
+    if ('family' in args) editFamily(settings, args)
+    else if ('feature' in args && project) editAssignment(settings, project, args)
+    else throw new Error('Choose a family or a feature assignment to save')
+  })
+  return null
 }
 
 export async function setDefault(host: ExtensionHost, name: string) {
@@ -172,109 +228,55 @@ export async function setDefault(host: ExtensionHost, name: string) {
     )
   )
     throw new Error(`Model ${name} is not available`)
-  const thinkingLevel = clampThinkingLevel(model, RECOMMENDED_THINKING)
-  const layers = await readFamilyLayers(
-    host.userHome,
-    host.projectRoot,
-    await host.projectSettings(),
-  )
-  const effective = mergeLayers(layers).families
-  const families = familyOverridesOnly(
-    {
-      ...effective,
-      [DEFAULT_FAMILY]: { ...effective[DEFAULT_FAMILY], model: name, thinking: thinkingLevel },
-    },
-    mergeFamilies(layers.user, layers.project).families,
-  )
-  const assign =
-    layers.from === 'project'
-      ? layers.base.assign
-      : Object.fromEntries(
-          Object.entries(layers.base.assign).filter(
-            ([user]) => !Object.hasOwn(layers.project.assign, user),
-          ),
-        )
-  await writeFamilies(host.userHome, host.projectRoot, omitEmptySettings({ families, assign }))
-  return { model: ref, thinkingLevel }
+  const thinking = clampThinkingLevel(model, RECOMMENDED_THINKING)
+  await updateSettings(userSettingsPath(host.userHome), (settings) => {
+    parseFamilies(settings.modelFamilies)
+    const layer = (settings.modelFamilies ??= {}) as JsonObject
+    const families = (layer.families ??= {}) as JsonObject
+    const current = (families[DEFAULT_FAMILY] ??= {}) as JsonObject
+    Object.assign(current, { model: name, thinking })
+  })
+  return readFamilies(host.userHome, host.projectRoot, await host.projectSettings())
 }
 
-export async function saveFamilies(host: ExtensionHost, args: SaveFamilies) {
-  const layers = await readFamilyLayers(
-    host.userHome,
-    host.projectRoot,
-    await host.projectSettings(),
-  )
-  const families = familyOverridesOnly(
-    args.families,
-    mergeFamilies(layers.user, layers.project).families,
-  )
-  const value = { families, assign: args.assign }
-  parseFamilies(value)
-  for (const user of Object.keys(args.assign))
-    if (!Object.hasOwn(FEATURES, user))
-      throw new Error(
-        `${user}: only features are assigned here; an agent's family is its definition's`,
-      )
-  for (const name of Object.values(args.assign))
-    if (!Object.hasOwn(args.families, name) && !Object.hasOwn(BUILTIN_FAMILIES, name))
-      throw new Error(`Unknown family ${name}`)
-  const before = mergeLayers(layers).families
-  await writeFamilies(host.userHome, host.projectRoot, omitEmptySettings(value))
-  await followFamilies(
-    host,
-    before,
-    mergeLayers(
-      await readFamilyLayers(host.userHome, host.projectRoot, await host.projectSettings()),
-    ).families,
-  )
-  if (args.unpin.length)
-    await updateSettings(userSettingsPath(host.userHome), (settings) => {
-      for (const feature of args.unpin) {
-        if (feature === 'summaries') delete settings.summaryModel
-        if (feature === 'preview') {
-          const instance = settings.instance
-          if (instance && typeof instance === 'object' && !Array.isArray(instance)) {
-            delete instance.model
-            if (!Object.keys(instance).length) delete settings.instance
-          }
-        }
-      }
-    })
-  return null
-}
-
-function familyRuns(host: ExtensionHost, families: Families['families'], name: string) {
-  const spec = Object.hasOwn(families, name) ? families[name] : undefined
-  const pi = name === DEFAULT_FAMILY ? piDefault(host) : undefined
-  const ref = refOf(spec?.model) ?? pi?.model
-  const model = spec && ref && host.modelRuntime.getModel(ref.provider, ref.modelId)
-  if (!model) return undefined
-  const thinking = spec.thinking ?? pi?.thinking
-  return {
-    model: ref,
-    ...(thinking ? { thinkingLevel: clampThinkingLevel(model, thinking) } : {}),
-  }
-}
-const runsKey = (runs: { model?: ModelRef; thinkingLevel?: string } | undefined) =>
-  runs?.model && `${refName(runs.model)} ${runs.thinkingLevel ?? ''}`
-
-async function followFamilies(
+export async function configureFamily(
   host: ExtensionHost,
-  before: Families['families'],
-  after: Families['families'],
+  tx: Tx,
+  id: ConversationId,
+  families: Families,
 ) {
-  const standing = host
-    .conversations()
-    .filter((each) => !each.parentConversationId && !each.branchOf && !each.forkOf)
-  await host.harness().commit(async (tx) => {
-    for (const { id } of standing) {
-      const running = runsKey(await tx.doc(AgentDoc, id))
-      const name =
-        (await tx.doc(Family, id)).name ??
-        (running === runsKey(familyRuns(host, before, DEFAULT_FAMILY)) ? DEFAULT_FAMILY : null)
-      const next = name && familyRuns(host, after, name)
-      if (next && runsKey(next) !== runsKey(familyRuns(host, before, name)))
-        await configure(tx, id, next)
-    }
-  }, BACKGROUND_CONTEXT)
+  const state = await tx.doc(Family, id)
+  if (!state.name || state.pinned) return
+  const name = Object.hasOwn(families.families, state.name) ? state.name : DEFAULT_FAMILY
+  const spec = families.families[name]
+  const available = host.modelRuntime.getAvailableSnapshot()
+  const defaults = families.families[DEFAULT_FAMILY]
+  const inherited = defaultAgent(available, host.settings, defaults)
+  const ref = previewModel() ?? refOf(spec.model) ?? inherited.model
+  if (!ref || !hasLogin(available, ref)) return
+  const model = host.modelRuntime.getModel(ref.provider, ref.modelId)
+  if (!model) return
+  const thinkingLevel = clampThinkingLevel(
+    model,
+    state.thinking ?? spec.thinking ?? inherited.thinkingLevel ?? 'off',
+  )
+  const agent = await tx.doc(AgentDoc, id)
+  if (
+    agent.model?.provider !== ref.provider ||
+    agent.model.modelId !== ref.modelId ||
+    agent.thinkingLevel !== thinkingLevel
+  )
+    await configure(tx, id, { model: ref, thinkingLevel })
+  state.name = name
+}
+
+export async function followFamilyOnInput(
+  host: ExtensionHost,
+  tx: Tx,
+  id: ConversationId,
+  families: Families,
+) {
+  const conversation = await tx.conversation(id)
+  if (!conversation || conversation.owner || conversation.parent) return
+  await configureFamily(host, tx, id, families)
 }

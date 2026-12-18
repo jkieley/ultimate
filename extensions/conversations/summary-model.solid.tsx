@@ -22,6 +22,7 @@ import {
   useAction,
   useDialog,
   useModels,
+  useSystem,
   writingAs,
 } from '@/sdk/solid'
 import { ModelRow } from '../models/ui.solid.tsx'
@@ -52,7 +53,11 @@ export function SummaryModelDialog() {
 
 function SummaryChoices(props: { close: () => void }) {
   const models = useModels()
-  const setting = useAction(SummaryModelAction, null, { conversation: ROOT })
+  const system = useSystem()
+  const setting = useAction(SummaryModelAction, null, {
+    conversation: ROOT,
+    on: () => system()?.configuration?.settings,
+  })
   const [query, setQuery] = createSignal('')
   const [error, setError] = createSignal<string>()
   const [highlight, setHighlight] = createSignal<string | null>()

@@ -272,6 +272,7 @@ export async function prepareServer(options: Partial<ServerOptions> = {}) {
     processInfo,
     access.origins,
     () => web.info(),
+    () => extensions.agentsChanged(),
   )
   const openExtensionsThenServeApi = async (harness: OpenHost) => {
     opened = harness

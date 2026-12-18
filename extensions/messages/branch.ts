@@ -9,7 +9,7 @@ import {
   hostDefault,
   onFamily,
 } from '../../lib/agents.ts'
-import { Family } from '../models/api.ts'
+import { Family } from '../../shared/model-family.ts'
 import { readFamilies } from '../../lib/families-settings.ts'
 import { LineageApi } from '../lineage/api.ts'
 import { imagesParameter, resolveImages } from '../../lib/images.ts'
