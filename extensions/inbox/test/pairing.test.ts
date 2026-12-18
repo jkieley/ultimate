@@ -54,3 +54,33 @@ it('binds one 90-second window pairing ticket to the registered origin and proje
     clock.mockRestore()
   }
 })
+
+it('refuses to arm or claim a window when the current registration is incomplete', async () => {
+  const origin = 'http://ultimate.localhost:4919'
+  const projectRoot = '/project'
+  const url = 'http://127.0.0.1:4919'
+  const digest = 'c'.repeat(64)
+  const complete = { current: true, root: projectRoot, running: { url } }
+  let projects: { current: boolean; root?: string; running?: { url: string } }[] = [complete]
+  const ctx = {
+    host: createTestExtensionHost({
+      projectRoot,
+      system: () => ({ process: { url } }),
+      projects: async () => projects,
+    }),
+  } as ActionContext
+  await actions.armWindowPairing({ origin, digest }, ctx)
+  for (const incomplete of [
+    [],
+    [{ current: true, running: { url } }],
+    [{ current: true, root: projectRoot }],
+  ]) {
+    projects = incomplete
+    expect.soft(await actions.claimWindowPairing({ origin, projectRoot, digest }, ctx)).toBe(false)
+    await expect
+      .soft(actions.armWindowPairing({ origin, digest }, ctx))
+      .rejects.toThrow('local Ultimate app window')
+  }
+  projects = [complete]
+  expect(await actions.claimWindowPairing({ origin, projectRoot, digest }, ctx)).toBe(true)
+})

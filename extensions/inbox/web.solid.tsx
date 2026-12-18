@@ -4,7 +4,7 @@ import { UnderUltimate } from '../sidebar/ui.solid.tsx'
 import { TodoCall } from './call.solid.tsx'
 import { CardLink } from './card-link.solid.tsx'
 import { SURFACE } from './items.shared.ts'
-import { pairWindowCommand } from './pairing.web.ts'
+import { PairingFragment, pairWindowCommand } from './pairing.web.ts'
 import {
   AppBadge,
   InboxSurface,
@@ -17,7 +17,7 @@ import { Toasts } from './toasts.solid.tsx'
 const modelOnly = () => null
 
 export default defineWebExtension({
-  slots: { overlay: [WaitingLink, AppBadge, Toasts] },
+  slots: { overlay: [WaitingLink, AppBadge, Toasts, PairingFragment] },
   link: CardLink,
   tools: { todo: TodoCall },
   entries: { 'todos.note': modelOnly },

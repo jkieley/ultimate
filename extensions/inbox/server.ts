@@ -225,8 +225,8 @@ async function windowPairingOrigin(host: ExtensionHost, args: unknown) {
   const port = pairingOriginPort(origin)
   if (!port || port !== (new URL(host.system().process.url).port || '80')) return undefined
   const project = (await host.projects()).find((candidate) => candidate.current)
-  if (project?.root !== undefined && project.root !== host.projectRoot) return undefined
-  if (project?.running && project.running.url !== `http://127.0.0.1:${port}`) return undefined
+  if (project?.root !== host.projectRoot || project.running?.url !== `http://127.0.0.1:${port}`)
+    return undefined
   return origin
 }
 

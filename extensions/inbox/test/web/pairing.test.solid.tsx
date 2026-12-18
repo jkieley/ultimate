@@ -1,7 +1,9 @@
 import { createHash, webcrypto } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
+import { renderSolid } from '../../../../test/web/solid-dom-setup.ts'
 import { currentContext } from '../../../../web/src/sdk/actions.ts'
 import { api, store } from '../../../../web/src/sdk/client.ts'
+import { PairingFragment } from '../../pairing.web.ts'
 import { ArmWindowPairingAction } from '../../refs.ts'
 import inbox from '../../web.solid.tsx'
 
@@ -15,15 +17,16 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
   }
 })
 
+const dom = (
+  globalThis as typeof globalThis & {
+    jsdom: { reconfigure(settings: { url: string }): void }
+  }
+).jsdom
+const pair = inbox.commands!.find(
+  (command) => command.title === 'Pair this window with native Inbox',
+)!
+
 it('runs only in a top-level local app and restores a pairing fragment without replacing later navigation', async () => {
-  const dom = (
-    globalThis as typeof globalThis & {
-      jsdom: { reconfigure(settings: { url: string }): void }
-    }
-  ).jsdom
-  const pair = inbox.commands!.find(
-    (command) => command.title === 'Pair this window with native Inbox',
-  )!
   const context = currentContext()
   const action = vi.mocked(api.action)
   const frame = document.createElement('iframe')
@@ -74,6 +77,45 @@ it('runs only in a top-level local app and restores a pairing fragment without r
     expect(location.hash).toBe('#new')
   } finally {
     frame.remove()
+    action.mockReset()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('clears an orphaned pairing fragment after reload or history traversal', async () => {
+  const origin = 'http://ultimate.localhost:4919'
+  const orphan = `#ultimate-inbox-pair=${'a'.repeat(48)}`
+  dom.reconfigure({ url: `${origin}/?conversation=7${orphan}` })
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  vi.stubGlobal('crypto', webcrypto)
+  vi.useFakeTimers()
+  const action = vi.mocked(api.action)
+  action.mockImplementation(async () => ({ expiresAt: Date.now() + 90_000 }))
+  const revisit = (hash: string) => {
+    history.replaceState(history.state, '', hash)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }
+  try {
+    renderSolid(() => <PairingFragment />)
+    expect.soft(location.href).toBe(`${origin}/?conversation=7`)
+
+    revisit('#existing')
+    expect(location.hash).toBe('#existing')
+    await pair.run(currentContext())
+    const marker = location.hash
+    revisit(marker)
+    expect(location.hash).toBe(marker)
+    revisit('#elsewhere')
+    vi.advanceTimersByTime(90_000)
+    revisit(marker)
+    expect.soft(location.hash).toBe('')
+
+    history.replaceState(history.state, '', orphan)
+    await pair.run(currentContext())
+    vi.advanceTimersByTime(90_000)
+    expect(location.hash).toBe('')
+  } finally {
     action.mockReset()
     vi.useRealTimers()
     vi.unstubAllGlobals()
