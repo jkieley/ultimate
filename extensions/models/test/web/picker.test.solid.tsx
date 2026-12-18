@@ -38,13 +38,15 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
 })
 
 import { actions, currentContext } from '../../../../web/src/sdk/actions.ts'
-import { store } from '../../../../web/src/sdk/client.ts'
-import { ConversationScope } from '../../../../web/src/sdk/solid.ts'
+import { registry, store } from '../../../../web/src/sdk/client.ts'
+import { ConversationScope, provide } from '../../../../web/src/sdk/solid.ts'
 import { writerNow } from '../../../../web/src/sdk/writer.ts'
 import { FamilyLabel } from '../../families.solid.tsx'
 import { LoginDialog } from '../../login.solid.tsx'
 import { ModelPicker } from '../../picker.solid.tsx'
 import { ModelControl, PickControl } from '../../toolbar.solid.tsx'
+import { RequestedSpeed } from '../../options.web.ts'
+import type { RequestedSpeedInput, Speed } from '../../options.web.ts'
 import { openLogin } from '../../state.web.ts'
 import models from '../../web.solid.tsx'
 
@@ -195,6 +197,46 @@ it('shares the root family read and refreshes it on settings and agent revisions
   expect(page.textContent).toBe('Review (atlas)Review (atlas)')
 })
 
+it('shows the conversation’s model id, thinking including off, and the speed its provider reports', async () => {
+  const page = renderSolid(() => <ModelControl />)
+  await mounted()
+  const chip = () => page.querySelector('[aria-label="Model and thinking"]')!
+  expect(chip().textContent).toBe('atlas·off·standard')
+
+  const asked: RequestedSpeedInput[] = []
+  const [speed, setSpeed] = createSignal<Speed>('fast')
+  await registry.setLoaders({
+    'extensions/fast/web.solid.tsx': async () => ({
+      default: {
+        provides: [
+          provide(RequestedSpeed, (input) => () => {
+            asked.push(input())
+            return speed()
+          }),
+        ],
+      },
+    }),
+  })
+  try {
+    server.of(1)!.send('view', view(1, 'orion', 'high'))
+    server.of(1)!.send('doc', { kind: 'models.family', value: { name: 'Review' } })
+    await sync()
+    expect(chip().textContent).toBe('orion·high·fast')
+    expect(chip().getAttribute('title')).toBe(
+      'Review family · faux/orion · thinking high · fast speed',
+    )
+    expect(asked.at(-1)).toEqual({ model: 'faux/orion', family: 'Review' })
+    setSpeed('unknown')
+    flush()
+    expect(chip().textContent).toBe('orion·high·speed?')
+    setSpeed('ultra-fast')
+    flush()
+    expect(chip().textContent).toBe('orion·high·ultra-fast')
+  } finally {
+    await registry.setLoaders({})
+  }
+})
+
 it('keeps the picked effort pending across closing the popover, then shows its failure', async () => {
   const pending = Promise.withResolvers<Response>()
   const respond = harness.fetch.getMockImplementation()!
@@ -273,7 +315,9 @@ it('names a model its provider no longer lists and switches to its family’s mo
   server.of(1)!.send('doc', { kind: 'models.family', value: { name: 'Review' } })
   await sync()
   const trigger = page.querySelector('[aria-label="Model and thinking"]')!
-  expect(trigger.getAttribute('title')).toBe('renamed-away')
+  expect(trigger.getAttribute('title')).toBe(
+    'No family · faux/renamed-away · thinking high · standard speed',
+  )
   expect(await act('Model and thinking', 'setOpen', true)).toMatchObject({ ok: true })
   expect(
     page.querySelector('[aria-label="Review family"]')?.getAttribute('aria-current'),
@@ -311,7 +355,9 @@ it('targets the side chat from thinking controls and the picker, including after
     await sync()
     server.of(side)!.send('doc', { kind: 'models.family', value: null })
     await sync()
-    expect(container.querySelector('[aria-label="Model and thinking"]')?.textContent).toBe('orion')
+    expect(container.querySelector('[aria-label="Model and thinking"]')?.textContent).toBe(
+      'orion·low·standard',
+    )
     expect(await act('Model and thinking', 'setOpen', true)).toMatchObject({ ok: true })
     await expectDistinctAgentNames(agent)
     expect(await act('Thinking level', 'setValue', 'high')).toMatchObject({ ok: true })
