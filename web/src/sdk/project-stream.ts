@@ -4,19 +4,19 @@ const windowLease = 'ultimate.projects.ready-window'
 const nativeLimit = 4
 
 const url = new URL(location.href)
-const parentUrl = URL.parse(url.searchParams.get('projectView') ?? '')
 const local =
   url.protocol === 'http:' && /^(127\.0\.0\.1|localhost)$|\.localhost$/.test(url.hostname)
 const peer = window !== window.parent && url.searchParams.has('projectView')
-const parentOrigin =
-  peer &&
-  local &&
-  parentUrl?.protocol === url.protocol &&
-  parentUrl.hostname === url.hostname &&
-  parentUrl.origin === url.searchParams.get('projectView') &&
-  parentUrl.origin !== url.origin
-    ? parentUrl.origin
+function localParent(value: string | null) {
+  if (window === window.parent || !local || !value) return undefined
+  const parent = URL.parse(value)
+  return parent?.origin === value &&
+    parent.protocol === url.protocol &&
+    parent.hostname === url.hostname &&
+    parent.origin !== url.origin
+    ? value
     : undefined
+}
 
 const locks = local ? navigator.locks : undefined
 export const canKeepProjectsReady = !!locks && typeof BroadcastChannel !== 'undefined'
@@ -48,9 +48,28 @@ export function claimReadyWindow(signal: AbortSignal, granted: (held: boolean) =
     })
 }
 
+export function startReadyWindowWitness() {
+  const origin = localParent(url.searchParams.get(readyWindowParam))
+  if (!origin) return false
+  let owner: AbortController
+  const claim = () => {
+    owner = new AbortController()
+    claimReadyWindow(owner.signal, (held) =>
+      window.parent.postMessage({ projectView: held ? 'owner' : 'contended' }, origin),
+    )
+  }
+  claim()
+  window.addEventListener('pagehide', () => owner.abort())
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) claim()
+  })
+  return true
+}
+
 type Stream = { start: () => void; stop: () => void }
 
 export function startPageStream(stream: Stream, signal: AbortSignal) {
+  const parentOrigin = localParent(url.searchParams.get('projectView'))
   if (!peer && !canKeepProjectsReady) {
     stream.start()
     signal.addEventListener('abort', stream.stop, { once: true })
@@ -137,18 +156,11 @@ export function startPageStream(stream: Stream, signal: AbortSignal) {
         admit()
       })
   }
-  let ownership = !url.searchParams.has(readyWindowParam)
   channel.addEventListener('message', (event) => {
     if (event.data === 'yield') {
       yieldRequested = true
       yieldStream?.()
-    } else if (event.data === 'space' && ownership) admit()
+    } else if (event.data === 'space') admit()
   })
-  if (!ownership) {
-    claimReadyWindow(signal, (held) => {
-      ownership = held
-      post(held ? 'owner' : 'contended')
-      if (held) admit()
-    })
-  } else admit()
+  admit()
 }

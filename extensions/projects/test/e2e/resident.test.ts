@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux'
 import { chromium } from 'playwright-core'
@@ -12,14 +12,14 @@ import { post, prebuiltServer, temp } from '../../../../test/helpers.ts'
 
 const newPage = browserPages(chromium)
 
-async function projects(onTestFinished: (cleanup: () => Promise<void>) => void) {
+async function projectLauncher(onTestFinished: (cleanup: () => Promise<void>) => void) {
   const userHome = await temp('ultimate-project-resident-')
   await mkdir(join(userHome, '.ultimate'))
   await writeFile(
     join(userHome, '.ultimate/settings.json'),
     JSON.stringify({ summaryModel: 'unavailable/test', projects: { order: ['alpha', 'beta'] } }),
   )
-  const launch = async (name: string) => {
+  return async (name: string) => {
     const root = join(userHome, name)
     await mkdir(root)
     const home = projectHome(root, userHome)
@@ -27,8 +27,9 @@ async function projects(onTestFinished: (cleanup: () => Promise<void>) => void) 
     onTestFinished(() => server.close())
     // The prebuilt servers share source; their supervisor registrations identify separate projects.
     await writeProject(home, root, name)
+    const registration = join(home, 'ultimate.lock')
     await writeFile(
-      join(home, 'ultimate.lock'),
+      registration,
       JSON.stringify({ pid: process.pid, port: server.port, project: root }),
     )
     const standing = await post(server, '/api/extensions/subagents/actions/standing', {
@@ -43,20 +44,24 @@ async function projects(onTestFinished: (cleanup: () => Promise<void>) => void) 
     })
     expect(submitted.status).toBe(202)
     await server.harness.waitForIdle(context)
-    return { id, name, reply, url: server.url }
+    return { id, name, reply, url: server.url, port: server.port, registration }
   }
+}
+
+const lowerPort = (a: { port: number }, b: { port: number }) => a.port - b.port
+const ready = 'iframe[data-resident-project][data-resident-ready]'
+const railLink = (name: string) => `nav[aria-label="Projects"] a[data-project="${name}"]`
+const editor = (id: number) => `[data-ui="composer"] textarea[data-conversation="${id}"]`
+
+it('preloads live projects without input, switches in one document, and opens a standalone view on request', async ({
+  onTestFinished,
+}) => {
+  const launch = await projectLauncher(onTestFinished)
   const a = await launch('alpha')
   const b = await launch('beta')
   expect(
     (await post(a, '/api/extensions/projects/actions/pin', { args: { pinned: true } })).status,
   ).toBe(200)
-  return [a, b] as const
-}
-
-it('preloads live projects without input, switches in one document, and opens a standalone view on request', async ({
-  onTestFinished,
-}) => {
-  const [a, b] = await projects(onTestFinished)
   const page = await newPage({ viewport: { width: 1280, height: 900 } })
   await page.addInitScript(() => {
     if (!location.search.includes('projectView=')) return
@@ -83,7 +88,6 @@ it('preloads live projects without input, switches in one document, and opens a 
   await page.goto(aUrl)
   expect(page.url()).toBe(aUrl)
   const aApp = page.locator('#app')
-  const railLink = (name: string) => `nav[aria-label="Projects"] a[data-project="${name}"]`
   const bLink = aApp.locator(railLink(b.name))
   await aApp.getByText(a.reply, { exact: true }).waitFor()
   await bLink.waitFor()
@@ -127,7 +131,6 @@ it('preloads live projects without input, switches in one document, and opens a 
   expect(opacity.length).toBeGreaterThan(0)
   expect([...new Set(opacity)]).toEqual(['1'])
 
-  const editor = (id: number) => `[data-ui="composer"] textarea[data-conversation="${id}"]`
   const aEditor = aApp.locator(editor(a.id))
   const bEditor = bApp.locator(editor(b.id))
   const showB = async () => {
@@ -189,34 +192,35 @@ it('preloads live projects without input, switches in one document, and opens a 
   await showA()
   await bLink.click()
   await showB()
-  await bApp.locator(railLink(a.name)).click()
-  await showA()
-  await command(page, 'Stop keeping projects ready in this window')
-  await page.locator(resident).waitFor({ state: 'detached' })
-  await page.goBack()
+  await command(peer, 'Stop keeping projects ready in this window')
   await page.waitForURL(`${b.url}/**`)
   expect(new URL(page.url()).searchParams.has('projectStandalone')).toBe(true)
   await page.getByText(b.reply, { exact: true }).waitFor()
-  const backToA = page.locator(railLink(a.name))
-  await backToA.waitFor()
-  expect(await page.locator(resident).count()).toBe(0)
-  await backToA.click()
+  await page.goBack()
   await page.waitForURL(`${a.url}/**`)
   await page.getByText(a.reply, { exact: true }).waitFor()
+  expect(new URL(page.url()).searchParams.has('projectStandalone')).toBe(true)
   expect(await page.locator(resident).count()).toBe(0)
 })
 
 it('keeps one ready window and yields its parked stream before a native tab at capacity', async ({
   onTestFinished,
 }) => {
-  const [a, b] = await projects(onTestFinished)
+  const launch = await projectLauncher(onTestFinished)
+  const [b, a] = [await launch('alpha'), await launch('beta')].toSorted(lowerPort)
+  expect(
+    (await post(a, '/api/extensions/projects/actions/pin', { args: { pinned: true } })).status,
+  ).toBe(200)
   const page = await newPage({ viewport: { width: 1280, height: 900 } })
   const browser = page.context()
-  const ready = 'iframe[data-resident-project][data-resident-ready]'
   const aUrl = `${a.url}/?conversation=${a.id}`
   const bUrl = `${b.url}/?conversation=${b.id}`
   await page.goto(aUrl)
   await page.locator(ready).waitFor({ state: 'attached' })
+  await page.locator(railLink(b.name)).click()
+  const shown = page.locator(`${ready}:not([inert])`)
+  await shown.waitFor({ state: 'attached' })
+  const peer = (await (await shown.elementHandle()).contentFrame())!
   const extra = await browser.newPage()
   await extra.goto(bUrl)
   await extra
@@ -225,6 +229,15 @@ it('keeps one ready window and yields its parked stream before a native tab at c
     .waitFor()
   expect(await extra.locator(ready).count()).toBe(0)
   await extra.getByText(b.reply, { exact: true }).waitFor()
+  await page.bringToFront()
+  const reconnect = page.waitForResponse((response) => response.url() === `${b.url}/api/events`)
+  await peer.evaluate(() => location.reload())
+  await reconnect
+  await shown.waitFor()
+  expect(await extra.locator(ready).count()).toBe(0)
+  await peer.locator('#resume').waitFor({ state: 'detached' })
+  await peer.locator('#app').locator(railLink(a.name)).click()
+  await page.locator('#app:not([inert])').waitFor()
   const ordinary = [extra]
   for (let i = 0; i < 2; i++) {
     const tab = await browser.newPage()
@@ -237,7 +250,7 @@ it('keeps one ready window and yields its parked stream before a native tab at c
   await last.goto(`${bUrl}&projectStandalone=`)
   await last.getByText(b.reply, { exact: true }).waitFor()
   await page
-    .getByText('Beta is open in several tabs and will switch normally.', { exact: true })
+    .getByText(/is open in several tabs and will switch normally\./)
     .last()
     .waitFor()
   expect(await page.locator(ready).count()).toBe(0)
@@ -249,7 +262,58 @@ it('keeps one ready window and yields its parked stream before a native tab at c
   ).toEqual([200, 200, 200, 200])
 
   await last.close()
+  await page.bringToFront()
   await page.locator(ready).waitFor({ state: 'attached' })
-  await page.close()
+  await page.locator(railLink(b.name)).click()
+  await shown.waitFor()
+  const draft = 'Unsent note on the displayed project.'
+  await peer.locator(editor(b.id)).fill(draft)
+  const pressure = await browser.newPage()
+  await pressure.goto(`${bUrl}&projectStandalone=`)
+  await page.waitForURL(`${b.url}/**`)
+  expect(new URL(page.url()).searchParams.get('conversation')).toBe(String(b.id))
+  expect(new URL(page.url()).searchParams.has('projectStandalone')).toBe(true)
+  const nativeDraft = page.locator(editor(b.id))
+  await nativeDraft.waitFor()
+  expect(await nativeDraft.inputValue()).toBe(draft)
+  expect(await page.evaluate(async () => (await fetch('/api/models')).status)).toBe(200)
   await extra.locator(ready).waitFor({ state: 'attached' })
+})
+
+it('converges on one ready window when a lower project port joins the rail', async ({
+  onTestFinished,
+}) => {
+  const launch = await projectLauncher(onTestFinished)
+  const [joining, original, peer] = [
+    await launch('alpha'),
+    await launch('beta'),
+    await launch('gamma'),
+  ].toSorted(lowerPort)
+  const page = await newPage({ viewport: { width: 1280, height: 900 } })
+  const pending = `${joining.registration}.pending`
+  await rename(joining.registration, pending)
+  try {
+    await page.goto(`${original.url}/?conversation=${original.id}`)
+    await page
+      .locator(`${ready}[data-resident-project="${peer.url}"]`)
+      .waitFor({ state: 'attached' })
+    expect(await page.locator(railLink(joining.name)).count()).toBe(0)
+  } finally {
+    await rename(pending, joining.registration)
+  }
+  const newcomer = await page.context().newPage()
+  await newcomer.goto(`${joining.url}/?conversation=${joining.id}`)
+  await page.locator(railLink(joining.name)).waitFor()
+  const winner = await Promise.any(
+    [page, newcomer].map(async (candidate) => {
+      await candidate.locator(ready).nth(1).waitFor({ state: 'attached' })
+      return candidate
+    }),
+  )
+  const loser = winner === page ? newcomer : page
+  await loser
+    .getByText('Projects are kept ready in another window.', { exact: false })
+    .last()
+    .waitFor()
+  expect(await loser.locator(ready).count()).toBe(0)
 })
