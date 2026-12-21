@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { sourceCopy, until, temp, removeTemp } from '../helpers.ts'
 import { running } from './process-helpers.ts'
+import { scriptedModel } from './scripted-model.ts'
 
 it('terminates an isolated instance after its owner is SIGKILLed', async () => {
   const home = await temp('ultimate-owner-test-')
@@ -20,6 +21,7 @@ it('terminates an isolated instance after its owner is SIGKILLed', async () => {
     'ULTIMATE_PORT',
     'ULTIMATE_NO_OPEN',
     'ULTIMATE_INSTANCE_OWNER',
+    'ULTIMATE_MODEL',
     'ANTHROPIC_API_KEY',
     'HTTPS_PROXY',
     'NODE_EXTRA_CA_CERTS',
@@ -33,7 +35,7 @@ it('terminates an isolated instance after its owner is SIGKILLed', async () => {
        JSON.stringify({pid:process.pid, env:Object.fromEntries(${JSON.stringify(keys)}.map(key => [key, process.env[key]]))}));
     ` + (await readFile(main, 'utf8')),
   )
-  // Faux previews publish on Tailscale; keep this one off the machine's real tailnet.
+  // Keep the preview off the machine's real tailnet.
   await mkdir(join(home, '.ultimate'), { recursive: true })
   await writeFile(
     join(home, '.ultimate/settings.json'),
@@ -42,21 +44,26 @@ it('terminates an isolated instance after its owner is SIGKILLed', async () => {
   const code = `
     import {createServer} from './server/main.ts';
     import {context} from './server/harness.ts';
-    import {fauxAssistantMessage,fauxProvider,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
     import {writeFile} from 'node:fs/promises';
-    const server = await createServer({ultimateRoot:process.cwd(),projectRoot:process.cwd(),userHome:${JSON.stringify(home)},home:${JSON.stringify(home)},faux:fauxProvider(),port:0});
-    server.host.faux.setResponses([fauxAssistantMessage([fauxToolCall('instance',{action:'start'})],{stopReason:'toolUse'}),fauxAssistantMessage('Complete')]);
+    const server = await createServer({ultimateRoot:process.cwd(),projectRoot:process.cwd(),userHome:${JSON.stringify(home)},home:${JSON.stringify(home)},port:0});
     await (await server.root.submit({type:'input',content:'start'},context)).wait(context);
     const view = await server.root.context(context);
-    const result = view.entries.findLast(e => e.kind === 'pi.tool-result').model[0];
+    const result = view.entries.findLast(e => e.kind === 'pi.tool-result')?.model?.[0];
+    if (result?.role !== 'toolResult') throw new Error('Missing instance tool result');
     await writeFile(${JSON.stringify(resultPath)}, result.content.find(p => p.type === 'text').text);
   `
+  const modelRef = 'scripted/scripted-1'
+  const model = await scriptedModel(({ role, text }) =>
+    role === 'user' && text === 'start'
+      ? { tool: { name: 'instance', args: { action: 'start', model: modelRef } } }
+      : { text: 'Complete' },
+  )
   const owner = spawn(process.execPath, ['--input-type=module', '-e', code], {
     cwd: ultimateRoot,
     env: {
+      ...model.env,
       PATH: process.env.PATH,
       TMPDIR: process.env.TMPDIR,
-      PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
       PI_CLAUDE_CODE_COMMAND: process.env.PI_CLAUDE_CODE_COMMAND,
       TAILSCALE_COMMAND: process.env.TAILSCALE_COMMAND,
       HOME: home,
@@ -64,6 +71,7 @@ it('terminates an isolated instance after its owner is SIGKILLed', async () => {
       ULTIMATE_PORT: '12345',
       ULTIMATE_PUBLIC_URL: 'http://parent.invalid',
       ULTIMATE_GENERATION: '99',
+      ULTIMATE_MODEL: modelRef,
       ANTHROPIC_API_KEY: 'instance-test-key',
       HTTPS_PROXY: 'http://proxy.invalid:8080',
       NODE_EXTRA_CA_CERTS: '/etc/ssl/certs/ca-certificates.crt',
@@ -109,14 +117,16 @@ it('terminates an isolated instance after its owner is SIGKILLed', async () => {
       ULTIMATE_PORT: '0',
       ULTIMATE_NO_OPEN: '1',
       ULTIMATE_INSTANCE_OWNER: String(owner.pid),
+      ULTIMATE_MODEL: modelRef,
       ANTHROPIC_API_KEY: 'instance-test-key',
       HTTPS_PROXY: 'http://proxy.invalid:8080',
       NODE_EXTRA_CA_CERTS: '/etc/ssl/certs/ca-certificates.crt',
       ULTIMATE_CHROMIUM: '/instance-test/chromium',
     })
+    expect(running(instance!.pid)).toBe(true)
     const exited = once(owner, 'exit')
     owner.kill('SIGKILL')
-    await exited
+    expect((await exited)[1]).toBe('SIGKILL')
     await until(() => !running(instance!.pid), 5000)
   } finally {
     if (owner.exitCode === null && owner.signalCode === null) {
@@ -133,5 +143,6 @@ it('terminates an isolated instance after its owner is SIGKILLed', async () => {
       await removeTemp(instance.home)
     }
     await removeTemp(home)
+    await model.close()
   }
 }, 90000)
