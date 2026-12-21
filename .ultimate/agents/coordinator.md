@@ -1,7 +1,6 @@
 ---
 name: coordinator
 description: Coordinates one feature for @ultimate
-family: lead
 addTools: []
 skills:
   - cross-project-e2e
