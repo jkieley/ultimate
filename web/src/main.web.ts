@@ -1,4 +1,5 @@
 import './index.css'
+import { startReadyWindowWitness } from './sdk/project-stream.ts'
 
 function start() {
   void import('./start.solid.tsx').catch((error: unknown) => {
@@ -12,8 +13,13 @@ function start() {
   })
 }
 
-if ('prerendering' in document && document.prerendering) {
-  const preloads = document.querySelector<HTMLTemplateElement>('#prerender-preloads')
-  if (preloads) document.head.append(preloads.content)
-  document.addEventListener('prerenderingchange', start, { once: true })
-} else start()
+function boot() {
+  if (startReadyWindowWitness()) return
+  if ('prerendering' in document && document.prerendering) {
+    const preloads = document.querySelector<HTMLTemplateElement>('#prerender-preloads')
+    if (preloads) document.head.append(preloads.content)
+    document.addEventListener('prerenderingchange', start, { once: true })
+  } else start()
+}
+
+boot()

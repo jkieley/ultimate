@@ -136,6 +136,16 @@ async function closeBrowser(browser: Browser) {
   }
 }
 
+async function rejectResidentView(page: Page) {
+  if (
+    new URL(page.url()).searchParams.has('projectPort') &&
+    (await page.locator('meta[name=ultimate-web]').count())
+  )
+    throw new Error(
+      'This is a resident project address. Open the displayed project in its own tab and use that URL with the browser tool.',
+    )
+}
+
 async function namingMatches(page: Page, selector: string, error: unknown): Promise<never> {
   if (!String(error).includes('strict mode violation')) throw error
   const matches = page.locator(selector)
@@ -372,6 +382,7 @@ export default function browserExtension(host: ExtensionHost) {
               context.abortSignal?.throwIfAborted()
               api.output(`Step ${index + 1}: ${JSON.stringify(step)}\n`)
               try {
+                await guard(rejectResidentView(page))
                 let value: unknown
                 if ('click' in step || 'fill' in step || 'press' in step)
                   await ultimateControlsMounted()
@@ -653,6 +664,7 @@ export default function browserExtension(host: ExtensionHost) {
       }
       api.output(`Loading ${url}\n`)
       await guard(page.goto(url, { waitUntil: 'domcontentloaded' }))
+      await guard(rejectResidentView(page))
       const result = await action(page, outcomes, png, guard)
       outcomes.push(...(await sendUnsavedUiState(page)))
       const title = await guard(page.title())

@@ -30,13 +30,31 @@ const revision = (values: UiValues) => {
 }
 
 const movesTheUsersView = (key: string) => key.startsWith('shell.')
+const residentViewKeys = new Set([
+  'shell.conversation',
+  'shell.surface',
+  'shell.shownSurface',
+  'shell.panel',
+  'shell.panelOpen',
+  'shell.sidebarOpen',
+])
 const KEEPALIVE_BYTES = 60 * 1024
 
-export function tabWrites(tab: { driven: boolean; detached: boolean; webdriver: boolean }) {
+export function tabWrites(tab: {
+  driven: boolean
+  detached: boolean
+  webdriver: boolean
+  resident?: boolean
+}) {
   const automatedWithoutDrivenFlag = tab.webdriver && !tab.driven
+  const tabOnly = tab.driven
+    ? movesTheUsersView
+    : tab.resident
+      ? (key: string) => residentViewKeys.has(key)
+      : undefined
   return {
     shares: !tab.detached && !automatedWithoutDrivenFlag,
-    ...(tab.driven ? { tabOnly: movesTheUsersView } : {}),
+    ...(tabOnly && { tabOnly }),
   }
 }
 
@@ -52,6 +70,7 @@ export function createUiState(
     delayMs?: number
     onError?: (error: unknown) => void
     tabOnly?: (key: string) => boolean
+    canWrite?: () => boolean
   } = {},
 ) {
   const listeners = new Set<() => void>()
@@ -171,10 +190,12 @@ export function createUiState(
     return sent
   }
   function set(key: string, value: JsonValue | undefined) {
+    const local = !write || tabOnly(key)
+    if (!local && options.canWrite?.() === false) return
     const who = writerNow()
     if (who !== 'app') refusedAppWrites.delete(key)
     if (same(values[key], value)) return
-    if (!write || tabOnly(key)) {
+    if (local) {
       tabOnlyWrites.set(key, value)
       update()
       return

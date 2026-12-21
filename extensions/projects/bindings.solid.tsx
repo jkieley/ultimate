@@ -7,18 +7,22 @@ import {
   useAction,
   useCommandsContribution,
   usePageVisible,
+  useTabVisible,
   useViewport,
 } from '@/sdk/solid'
 import { useProjectAccent } from './accent.solid.tsx'
+import { ProjectDeck } from './deck.solid.tsx'
 import { projectJumps } from './jumps.web.ts'
-import { navigateProject } from './picker.solid.tsx'
 import { ListAction } from './refs.ts'
+import { navigateProject } from './ui.solid.tsx'
 
 const DESKTOP_PROJECTS_POLL_MS = 4_000
 const PHONE_PROJECTS_POLL_MS = 30_000
 
 export function ProjectBindings() {
-  const visible = usePageVisible()
+  const pageVisible = usePageVisible()
+  const tabVisible = useTabVisible()
+  const visible = window.parent === window ? tabVisible : pageVisible
   const viewport = useViewport()
   const showCount = createMemo<number>((previous) => (previous ?? 0) + Number(visible()))
   const list = useAction(ListAction, null, {
@@ -47,5 +51,5 @@ export function ProjectBindings() {
       },
     })),
   )
-  return null
+  return <ProjectDeck projects={projects()} refreshProjects={list.refetch} />
 }

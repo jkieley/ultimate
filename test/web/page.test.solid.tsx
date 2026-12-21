@@ -8,7 +8,10 @@ test('page visibility is shared and external readers release their subscriptions
     visibility.mockRestore()
     listen.mockRestore()
   })
-  const { useExternal, usePageVisible } = await import('../../web/src/sdk/page.ts')
+  const { setPageActive, useExternal, usePageActive, usePageVisible } =
+    await import('../../web/src/sdk/page.ts')
+  const active = usePageActive()
+  expect(active()).toBe(true)
 
   let current = 'initial'
   const listeners = new Set<() => void>()
@@ -38,6 +41,14 @@ test('page visibility is shared and external readers release their subscriptions
   flush()
   expect(reader.visible()).toBe(true)
   expect(reader.value()).toBe('notified')
+
+  setPageActive(false)
+  flush()
+  expect(active()).toBe(false)
+  expect(reader.visible()).toBe(false)
+  setPageActive(true)
+  flush()
+  expect(reader.visible()).toBe(true)
 
   reader.dispose()
   expect(listeners.size).toBe(0)

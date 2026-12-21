@@ -18,7 +18,7 @@ import { Form } from '@/components/ui/form.solid.tsx'
 import { Input, Textarea } from '@/components/ui/input.solid.tsx'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control.solid.tsx'
 import { ROOT, api, errorMessage, keepLast, prettyName, useAction, useDialog } from '@/sdk/solid'
-import { openProject, projectHref } from '../projects/ui.solid.tsx'
+import { navigateProject, projectHref } from '../projects/ui.solid.tsx'
 import { ConfigAction, StartAction } from './refs.ts'
 import type { LaunchedInstance, StartArgs, StartMode } from './refs.ts'
 
@@ -33,8 +33,7 @@ export const unreachable = (result: LaunchedInstance) =>
   `${prettyName(result.name)} is running at ${result.url}, which this page can’t reach: publish it on the tailnet or open it on ${result.machine ?? 'that machine'}.`
 
 export function goTo(result: LaunchedInstance, href: string) {
-  openProject(result.url)
-  location.assign(href)
+  navigateProject(result.url, href)
 }
 
 const short = (path: string) => path.replace(/^\/(?:home|Users)\/[^/]+/, '~')

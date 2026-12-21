@@ -13,6 +13,8 @@ import {
   showSurface,
   switchConversation,
   useDocOf,
+  usePageActive,
+  usePageVisible,
   writingAs,
 } from '@/sdk/solid'
 import { parseConversationId } from '../../lib/ids.shared.ts'
@@ -52,15 +54,19 @@ const hasPushSupport =
   'pushManager' in ServiceWorkerRegistration.prototype &&
   'getNotifications' in ServiceWorkerRegistration.prototype
 
-let launched = false
-function launch() {
-  if (launched) return
-  launched = true
-  navigator.serviceWorker
-    .register('/sw.js')
-    .then(async (registration) => {
-      update({ registration })
-      const subscription = await registration.pushManager.getSubscription()
+let initialized = false
+let discovery: Promise<PushSubscription | null> | undefined
+
+function launch(active: () => boolean) {
+  if (initialized) return
+  discovery ??= navigator.serviceWorker.register('/sw.js').then((registration) => {
+    update({ registration })
+    return registration.pushManager.getSubscription()
+  })
+  discovery
+    .then(async (subscription) => {
+      if (initialized || !active()) return
+      initialized = true
       if (!subscription || Notification.permission !== 'granted') return
       update({ subscription })
       await writingAs('app', () =>
@@ -73,6 +79,8 @@ function launch() {
 const VISIBLE_PAGE_HEARTBEAT_MS = 10_000
 
 export function Pusher() {
+  const active = usePageActive()
+  const visible = usePageVisible()
   const log = useDocOf(() => ROOT, MessagesDoc)
   const closed = useDocOf(() => ROOT, ClosedDoc)
   const settledTags = createMemo(() =>
@@ -83,29 +91,30 @@ export function Pusher() {
       ...(closed()?.tags ?? []),
     ].join('\n'),
   )
-  const subscribedEndpoint = createMemo(() => here().subscription?.endpoint)
+  const visibleEndpoint = createMemo(() => (visible() ? here().subscription?.endpoint : undefined))
   const workerRegistration = createMemo(() => here().registration)
 
-  createEffect(subscribedEndpoint, (endpoint) => {
+  createEffect(active, (shown) => {
+    if (shown && hasPushSupport) launch(active)
+  })
+  createEffect(visibleEndpoint, (endpoint) => {
     if (!endpoint) return undefined
-    const report = (visible: boolean) => {
+    const report = (shown: boolean) => {
       writingAs('app', () =>
-        api.action(PresentAction, { endpoint, visible }, { keepalive: !visible }),
+        api.action(PresentAction, { endpoint, visible: shown }, { keepalive: !shown }),
       ).catch((error: unknown) => console.warn('Push presence', error))
     }
     const tick = () => {
-      if (document.visibilityState === 'visible') report(true)
+      if (visible()) report(true)
     }
-    const changed = () => report(document.visibilityState === 'visible')
     const hide = () => report(false)
-    tick()
+    report(true)
     const stopReporting = every(VISIBLE_PAGE_HEARTBEAT_MS, tick)
-    document.addEventListener('visibilitychange', changed)
     window.addEventListener('pagehide', hide)
     return () => {
       stopReporting()
-      document.removeEventListener('visibilitychange', changed)
       window.removeEventListener('pagehide', hide)
+      hide()
     }
   })
   createEffect(
@@ -137,9 +146,8 @@ export function Pusher() {
   )
   onSettled(() => {
     if (!hasPushSupport) return undefined
-    launch()
     const opened = (event: MessageEvent<{ type?: string; url?: string }>) => {
-      if (event.data?.type !== 'ultimate:open' || !event.data.url) return
+      if (!active() || event.data?.type !== 'ultimate:open' || !event.data.url) return
       const url = new URL(event.data.url, location.href)
       const key = url.searchParams.get('inbox')
       if (key) {

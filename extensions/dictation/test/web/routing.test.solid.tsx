@@ -7,7 +7,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog.solid.tsx'
-import { PromptBox } from '@/sdk/solid'
+import { listShortcuts, PromptBox, setPageActive } from '@/sdk/solid'
 import type { DictationSink } from '@/sdk/solid'
 import { registry } from '../../../../web/src/sdk/client.ts'
 import { capture } from '../../capture.web.ts'
@@ -77,6 +77,8 @@ afterEach(async () => {
   setTalkMode('tap')
   await capture.end()
   setFallback(undefined)
+  setPageActive(true)
+  flush()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -272,3 +274,35 @@ it('the shortcut reaches a prompt box inside a modal dialog, and the main compos
   expect(inDialog.finish).toHaveBeenCalledOnce()
   expect(main.recording).not.toHaveBeenCalled()
 })
+
+it.each(['hold', 'tap'] as const)(
+  'cancels a %s recording and unregisters key capture when parked',
+  async (mode) => {
+    setTalkMode(mode)
+    setPageActive(false)
+    const plain = { ...sink(), cancel: vi.fn<() => void>() }
+    const { plainEditor } = mount(plain, sink())
+    const talkRegistered = () =>
+      listShortcuts().some(({ description }) => description === 'Talk: dictate into the prompt box')
+    plainEditor.focus()
+    expect(talkRegistered()).toBe(false)
+    key('keydown', false)
+    expect(plain.recording).not.toHaveBeenCalled()
+
+    setPageActive(true)
+    flush()
+    expect(talkRegistered()).toBe(true)
+    await press()
+    expect(plain.recording).toHaveBeenCalledOnce()
+    if (mode === 'hold') key('keyup')
+
+    setPageActive(false)
+    flush()
+    expect(talkRegistered()).toBe(false)
+    key('keyup', false)
+    await vi.runOnlyPendingTimersAsync()
+    expect(plain.cancel).toHaveBeenCalledOnce()
+    expect(plain.finish).not.toHaveBeenCalled()
+    expect(capture.talking()).toBe(false)
+  },
+)

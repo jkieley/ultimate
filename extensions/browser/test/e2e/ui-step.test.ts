@@ -99,12 +99,10 @@ async function boot() {
   })
   const browser = browserExtension(host).tools!.find((tool) => tool.name === 'browser')!
   const api = { output() {}, watchDoc: async () => undefined } as unknown as ToolExecutionApi
+  const execute = (url: string, steps: object[]) =>
+    browser.execute({ url, screenshot: false, steps: steps as never }, api, context)
   const drive = async (id: ConversationId, steps: object[]) => {
-    const result = await browser.execute(
-      { url: `${server.url}/?conversation=${id}`, screenshot: false, steps: steps as never },
-      api,
-      context,
-    )
+    const result = await execute(`${server.url}/?conversation=${id}`, steps)
     if (result.isError) throw new Error(JSON.stringify(result.output))
     const { outcomes } = (result as unknown as { structuredOutput: { outcomes: string[] } })
       .structuredOutput
@@ -121,7 +119,7 @@ async function boot() {
       .map((event) => event.data)
   const uiState = async () =>
     (await server.harness.snapshot(UiState, ROOT_CONVERSATION_ID, context)) ?? {}
-  return { drive, allChanges, uiState, server }
+  return { drive, execute, allChanges, uiState, server }
 }
 
 let shared: Awaited<ReturnType<typeof boot>>
@@ -143,6 +141,15 @@ async function serve() {
 }
 
 const digest = { component: 'switch', label: 'Weekly digest', checked: false }
+
+it('refuses to send to the host project when given a resident project address', async () => {
+  const { execute, server } = shared
+  const result = await execute(`${server.url}/?conversation=1&projectPort=4242`, [
+    { send: 'This must not reach the host project.' },
+  ])
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.output)).toContain('Open the displayed project in its own tab')
+})
 
 it('snapshots, queries and acts on ui-sdk controls from the first step, and the server records the agent’s write once', async () => {
   const { drive, recorded, uiState } = await serve()

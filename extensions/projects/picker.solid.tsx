@@ -1,5 +1,5 @@
 import { ArrowLeftRight, Check, Plus } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show } from 'solid-js'
 import { Button } from '@/components/ui/button.solid.tsx'
 import {
   Command,
@@ -29,21 +29,14 @@ import {
 } from '@/sdk/solid'
 import { ProjectSwatch } from '../sidebar/ui.solid.tsx'
 import { shownPort, target } from './links.web.ts'
-import { projectWarming, warmingTarget } from './warming.web.ts'
-import { open, useAnotherRail, useKeepOpen } from './rail.solid.tsx'
+import { useAnotherRail, useKeepOpen } from './rail.solid.tsx'
 import { ListAction } from './refs.ts'
 import { calmLine, problemLine } from './stats.web.ts'
 import type { RunningProject } from './refs.ts'
-import { PickerItems } from './ui.solid.tsx'
+import { directProjectHref, navigateProject, PickerItems } from './ui.solid.tsx'
 import type { PickerItem } from './ui.solid.tsx'
 
 export const pickerDialog = 'projects.picker'
-
-export function navigateProject(url: string, href: string) {
-  open(url)
-  projectWarming.navigate(href)
-  location.assign(href)
-}
 
 export function Picker() {
   const [shown, setShown] = useDialog(pickerDialog)
@@ -68,9 +61,6 @@ export function Picker() {
 
 function Projects(props: { close: () => void }) {
   const list = useAction(ListAction, null, { conversation: ROOT, onError: keepLast })
-  const intent = {}
-  onCleanup(() => projectWarming.leave(intent))
-  const [keyboardIntent, setKeyboardIntent] = createSignal(false)
   const [query, setQuery] = createSignal('')
   const [highlight, setHighlight] = createSignal<string | null>()
   const projects = () => list.data() ?? []
@@ -114,22 +104,6 @@ function Projects(props: { close: () => void }) {
       ? reached
       : ((targets().find((item) => item.first) ?? targets()[0])?.value ?? null)
   }
-  createEffect(
-    () => ({
-      keyboard: keyboardIntent(),
-      url: warmingTarget(
-        projects().find((item) => item.url === highlighted()),
-        location,
-      ),
-    }),
-    ({ keyboard, url }) => {
-      if (keyboard) projectWarming.intent(intent, url, true)
-    },
-  )
-  const hover = (project: RunningProject) => {
-    setKeyboardIntent(false)
-    projectWarming.intent(intent, warmingTarget(project, location))
-  }
   const go = (value: string, event: Event | undefined) => {
     const extra = provided()
       .flat()
@@ -144,7 +118,7 @@ function Projects(props: { close: () => void }) {
     const modified =
       (event instanceof MouseEvent || event instanceof KeyboardEvent) &&
       (event.metaKey || event.ctrlKey)
-    if (modified) window.open(link, '_blank', 'noopener')
+    if (modified) window.open(directProjectHref(link), '_blank', 'noopener')
     else navigateProject(value, link)
     return props.close()
   }
@@ -163,28 +137,10 @@ function Projects(props: { close: () => void }) {
       onAction={(value, details) => go(value, details.event)}
       onQueryChange={(next, details) => {
         if (details.reason === 'escape-key') return props.close()
-        projectWarming.leave(intent)
-        setKeyboardIntent(details.reason === 'input-change')
         setQuery(next)
         return setHighlight(undefined)
       }}
-      onValueChange={(value, details) => {
-        setHighlight(value)
-        if (details.reason === 'item-hover') {
-          setKeyboardIntent(false)
-          const project = projects().find((item) => item.url === value)
-          projectWarming.intent(intent, warmingTarget(project, location))
-        } else if (details.reason === 'list-navigation') {
-          setKeyboardIntent(true)
-        } else if (
-          details.reason !== 'input-change' &&
-          details.reason !== 'item-removed' &&
-          details.reason !== 'item-press'
-        ) {
-          projectWarming.leave(intent)
-          setKeyboardIntent(false)
-        }
-      }}
+      onValueChange={(value) => setHighlight(value)}
       query={query()}
       value={highlighted()}
     >
@@ -213,13 +169,7 @@ function Projects(props: { close: () => void }) {
             >
               <For each={group()[1]} keyed={(project) => project.url}>
                 {(project) => (
-                  <Choice
-                    family={family()}
-                    project={project()}
-                    reachable={!!href(project())}
-                    hover={hover}
-                    leave={() => projectWarming.leave(intent)}
-                  />
+                  <Choice family={family()} project={project()} reachable={!!href(project())} />
                 )}
               </For>
             </CommandGroup>
@@ -250,13 +200,7 @@ function Projects(props: { close: () => void }) {
   )
 }
 
-function Choice(props: {
-  project: RunningProject
-  family: readonly string[]
-  reachable: boolean
-  hover: (project: RunningProject) => void
-  leave: () => void
-}) {
+function Choice(props: { project: RunningProject; family: readonly string[]; reachable: boolean }) {
   const here = () => props.project.current
   const waiting = () => props.project.waiting ?? 0
   return (
@@ -266,10 +210,6 @@ function Choice(props: {
         !here() && !props.reachable && 'data-disabled:opacity-45',
       )}
       disabled={!props.reachable}
-      onPointerEnter={(event) => {
-        if (event.pointerType !== 'touch') props.hover(props.project)
-      }}
-      onPointerLeave={props.leave}
       value={props.project.url}
     >
       <Check class={cn('size-3.5 shrink-0', here() ? 'text-brand' : 'opacity-0')} />

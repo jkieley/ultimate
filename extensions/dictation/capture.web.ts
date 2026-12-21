@@ -248,6 +248,7 @@ export function createCapture(keepOpen = () => false, wantSamples = () => false)
     }
     let stopMic: Awaited<ReturnType<typeof mic.start>> | undefined
     let cap: (() => void) | undefined
+    let recording = false
     const abort = () => onPage(take.cancel())
     const clear = () => {
       current = undefined
@@ -263,9 +264,8 @@ export function createCapture(keepOpen = () => false, wantSamples = () => false)
     }
     async function stop(send: boolean) {
       if (!take.active()) return
-      const recorded = active() === sink
       clear()
-      if (recorded) told(sink, send ? 'stopping' : 'cancelling')
+      if (recording) told(sink, send ? 'stopping' : 'cancelling')
       const result = await onMic(async () => {
         const finishMic = stopMic
         stopMic = undefined
@@ -294,6 +294,7 @@ export function createCapture(keepOpen = () => false, wantSamples = () => false)
         }
         if (!take.active()) return
         cap = deadline(MAX_RECORDING_MS, () => onPage(take.release()))
+        recording = true
         setActive(sink)
         setSince(Date.now())
         sink.recording?.()

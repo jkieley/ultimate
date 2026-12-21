@@ -1,8 +1,10 @@
 /** The Projects rail's and picker's points for other extensions' Solid code. Browser-safe. */
 import type { JSX } from '@solidjs/web'
 import { createRoot, createSignal } from 'solid-js'
-import { definePoint } from '@/sdk/solid'
+import { definePoint, standaloneProjectHref, standaloneProjectParam } from '@/sdk/solid'
 import { deadline } from '../../lib/timers.shared.ts'
+import { equivalentLocalHost } from './links.web.ts'
+import { switchResidentProject } from './navigation.web.ts'
 import type { RunningProject } from './refs.ts'
 
 const NAVIGATION_EXPIRY_MS = 15_000
@@ -21,6 +23,22 @@ export function openProject(url: string | undefined) {
 
 /** A switch to another project's @ultimate: an empty `?conversation=` clears the saved selection and opens Agent. */
 export { target as projectHref } from './links.web.ts'
+
+/** Opens a project in this tab, using its loaded view when available. */
+export function navigateProject(url: string, href: string) {
+  if (switchResidentProject(url)) return
+  openProject(url)
+  const standalone = new URL(location.href).searchParams.has(standaloneProjectParam)
+  location.assign(standalone ? directProjectHref(href) : href)
+}
+
+/** A new tab opens the actual project without preloading its peers. */
+export function directProjectHref(href: string) {
+  const url = new URL(href)
+  return url.protocol === 'http:' && equivalentLocalHost(url.hostname)
+    ? standaloneProjectHref(href)
+    : href
+}
 
 /**
  * Whether the rail and the phone's picker button stay shown with fewer than two running projects. Any provider

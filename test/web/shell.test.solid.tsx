@@ -30,6 +30,7 @@ import { CommandPalette } from '../../web/src/app/palette.solid.tsx'
 import { Panels } from '../../web/src/app/shell.solid.tsx'
 import { registry, store, uiState } from '../../web/src/sdk/client.ts'
 import { RenderedPoint } from '../../web/src/sdk/contribution.solid.tsx'
+import { setPageActive } from '../../web/src/sdk/page.ts'
 import { definePoint, ErrorReport, provide } from '../../web/src/sdk/types.ts'
 import { writerNow } from '../../web/src/sdk/writer.ts'
 import { allowAgentNameCollisions, renderSolid } from './solid-dom-setup.ts'
@@ -148,6 +149,59 @@ it('shows Agent with a warning when a surface throws', async () => {
     'The Broken surface (broken) failed, so Agent shows: surface broke',
   )
   expect(store.getState().ui.surface).toEqual({ id: 'agent', title: 'Agent' })
+})
+
+it('renders a dormant shell but gives the title and shortcuts to the foreground', async ({
+  onTestFinished,
+}) => {
+  allowAgentNameCollisions('ui-sdk registers the surface TooltipTrigger and its Button', 'Board')
+  const previousTitle = document.title
+  onTestFinished(() => {
+    setPageActive(true)
+    document.title = previousTitle
+  })
+  await registry.setLoaders({
+    'extensions/board/web.solid.tsx': async () => ({
+      default: {
+        surfaces: [
+          { id: 'board', title: 'Board', icon: () => null, component: () => <p>Board content</p> },
+        ],
+        commands: [{ id: 'board.inspect', title: 'Inspect board', keys: 'x', run: () => {} }],
+      },
+    }),
+  })
+  registry.receiveSystem()
+  uiState.set('shell.surface', 'board')
+  document.title = 'Another project'
+  setPageActive(false)
+  flush()
+  const page = renderSolid(() => <App />)
+  const pressShortcut = () => {
+    const event = new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true })
+    document.body.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  expect(page.textContent).toContain('Board content')
+  expect(document.title).toBe('Another project')
+  expect(pressShortcut()).toBe(false)
+
+  setPageActive(true)
+  flush()
+  expect(document.title).toBe('Ultimate · Board')
+  expect(pressShortcut()).toBe(true)
+
+  setPageActive(false)
+  flush()
+  document.title = 'Another project'
+  store.setUi({ surface: { id: 'board', title: 'Updated board' } })
+  flush()
+  expect(document.title).toBe('Another project')
+  expect(pressShortcut()).toBe(false)
+
+  setPageActive(true)
+  flush()
+  expect(document.title).toBe('Ultimate · Updated board')
+  expect(pressShortcut()).toBe(true)
 })
 
 it('nests rendered point providers around the core in discovery order', async () => {
