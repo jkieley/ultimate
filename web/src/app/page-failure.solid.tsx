@@ -11,7 +11,10 @@ export function PageBoundary(props: { children: JSX.Element }) {
 }
 
 function PageFailure(props: { error: unknown }) {
-  onSettled(() => reportError(props.error))
+  onSettled(() => {
+    document.getElementById('startup')?.remove()
+    reportError(props.error)
+  })
   return (
     <div class="flex min-h-dvh items-center justify-center p-4">
       <div class="flex w-full max-w-xl flex-col gap-2">

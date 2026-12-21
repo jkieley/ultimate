@@ -32,7 +32,7 @@ While the clone is behind, the status line shows `↓ v2026.12.1 · update` on `
   - a changed lockfile or patch also needs `pnpm install`;
   - bin needs a supervisor restart.
 
-**Update now** runs the update. After an update that needs a restart, the item reads `updated · restart`, and the popover offers **Restart now** (the core swap, as `core changed · restart` does). Every Ultimate on the clone shows it once packages were installed after it started, or once `server/` or `shared/` on disk differ from what its core booted with (`host.coreChanged()`, the test that also holds reloads: a landing, another Ultimate's update or an edit), also when another one updated. While `pnpm-lock.yaml` differs from the installed packages, the item reads `install owed` and offers **Retry pnpm install**.
+**Update now** runs the update. After an update that needs a restart, the item reads `updated · restart`, and the popover offers **Restart now** (the core swap, as `core changed · restart` does). Every Ultimate on the clone shows it once packages were installed after it started, or once `server/` or `shared/` on disk differ from what its core booted with (`host.coreChanged()`, the test that also holds reloads: a landing, another Ultimate's update or an edit), also when another one updated. While `pnpm-lock.yaml` differs from the installed packages or an install did not finish, the item reads `install owed` and offers **Retry pnpm install**.
 
 One case restarts by itself: an extension's server facet that fails to load (`host.onLoadError`) while the running core is stale by the same test (core changed or packages installed since boot). It most likely needs the new core, so the host restarts at once through the core swap without draining, busy agents included, and their work resumes in the new process. Facets failing in one reload cause one restart, and none starts within 10 minutes of the last automatic one (`update-auto-restart.json` in the home), so a restart that does not help never loops. A facet that fails while the core is current is a bug and stays a load error.
 
@@ -81,10 +81,12 @@ When the install fails, the item reads `install owed`, extensions and the web bu
 
 ## After a landing
 
-The lander installs owed packages (`lib/packages.ts`) and `workspaces`'s `restart-landed` reactor restarts the host
-through the core swap when a landing into the running clone changed the core or installed packages (so both work even
-with `update` disabled; previews skip them). When `update` is enabled, `onBeforeLoad` still gates reloads, web builds and
-restarts behind git's `index.lock` and any remaining owed install.
+The lander installs owed packages and records the accepted checkout and packages. Normal supervised hosts running
+from that exact checkout (including other projects) drain and use the checked core swap when stale. This runs even
+with Update disabled, independently of **Auto-restart after updates**; previews and other worktrees do not participate.
+With Update enabled, paused hosts also defer, and `onBeforeLoad` still gates the swap behind Git and package checks.
+While deferred, the usual restart status is available. A failed swap leaves a notice and keeps the old core running.
+Already stale hosts cannot receive their first rollout until restarted onto code with the receipt reader.
 
 ## Events
 
@@ -97,14 +99,15 @@ Each update records a durable event, emitted in its own commit right after the c
 
 **Auto-restart after updates** in Settings → Update (`set-auto-restart { enabled }`) saves
 `update.autoRestartWhenIdle` in `~/.ultimate/settings.json`. It is off by default. When server code or installed
-packages change on the shared clone, an opted-in instance starts a 30-second settle window on an update check,
-an agent answer, or when background work clears. Ordinary conversation activity does not reset that window. The
-swap holds scheduling while active tasks finish their current steps, so busy or queued conversations, landings,
-and tests can resume safely in the new core. The drain gives tasks up to 60 seconds; if they are still running, it
-releases the hold and retries on a later check or answer without recording a failed attempt or showing a notice.
+packages change on the shared clone, an opted-in instance starts a 30-second settle window on an update check or
+an agent answer. Ordinary conversation activity does not reset that window. The swap holds scheduling while active
+tasks finish their current steps, so busy or queued conversations, landings, and tests can resume safely in the new
+core. Live background commands are handed to the new core; previews stop and are remembered as stopped. The drain
+gives tasks up to 60 seconds; if they are still running, it releases the hold and retries on a later check or answer
+without recording a failed attempt or showing a notice.
 
-Auto-restart skips hosts that are paused, updating or installing (including owed or failed installs), or have live
-background commands or previews. It does not run on previews themselves or self-hosted dev checkouts. An attempt
+Auto-restart skips hosts that are paused, updating or installing (including owed or failed installs). It does not
+run on previews themselves or self-hosted dev checkouts. An attempt
 is saved in `update-auto-restart.json` before the swap; a failed swap won't retry the same HEAD and installed
 lockfile mtime, and recorded attempts are spaced at least 10 minutes apart. Stale extension load errors still
 trigger immediate recovery without a drain (see Status line).

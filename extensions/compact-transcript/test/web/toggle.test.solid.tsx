@@ -2,7 +2,7 @@ import type { ConversationId, EntryRecord } from '@earendil-works/pi-durable'
 import { settle } from '@ui-sdk/core/testing'
 import { createSignal, flush, For, Show } from 'solid-js'
 import type { Accessor } from 'solid-js'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import {
   ConversationScope,
   runCommand,
@@ -13,9 +13,7 @@ import {
 } from '@/sdk/solid'
 import type { WorkNarratorInput } from '@/sdk/solid'
 import { registry, store, uiState } from '@/sdk/client.ts'
-import type { UiWrite } from '@/sdk/ui-state.ts'
 import { Transcript } from '@/app/transcript.solid.tsx'
-import { UI_REVISION } from '../../../../shared/protocol.ts'
 import type { StreamedView } from '../../../../shared/protocol.ts'
 import { renderSolid } from '../../../../test/web/solid-dom-setup.ts'
 import type { FakeSource, FakeSubscription } from '../../../../test/web/fake-source.ts'
@@ -23,12 +21,18 @@ import { CompactAnswer } from '../../../messages/compact-answer.solid.tsx'
 import messages from '../../../messages/web.solid.tsx'
 import { Settings } from '../../../settings/surface.solid.tsx'
 import { NarrateAction } from '../../refs.ts'
-import type { NarrateRequest, NarrateResponse } from '../../refs.ts'
+import type { NarrateRequest, NarrateResponse, TranscriptPreferences } from '../../refs.ts'
 import compactTranscript from '../../web.solid.tsx'
 
 const harness = vi.hoisted(() => ({
   sources: [] as FakeSource[],
-  write: vi.fn<UiWrite>(),
+  preferences: { enabled: true, narrator: true },
+  writes: [] as {
+    key: keyof TranscriptPreferences
+    value: boolean | 'toggle'
+    by: string | null
+  }[],
+  rejectWrite: false,
   action:
     vi.fn<
       (
@@ -44,28 +48,72 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
   const { createStore } = await import('../../../../web/src/sdk/store.ts')
   const { createUiState } = await import('../../../../web/src/sdk/ui-state.ts')
   const { createRegistry } = await import('../../../../web/src/sdk/registry.ts')
-  const { FakeSource, fakeSubscriptions } = await import('../../../../test/web/fake-source.ts')
+  const { createApi } = await import('../../../../web/src/sdk/api.ts')
+  const { createReads } = await import('../../../../web/src/sdk/reads.ts')
+  const { FakeSource, fakeSubscriptions, answerReadsWith } =
+    await import('../../../../test/web/fake-source.ts')
   const server = fakeSubscriptions(harness.sources)
   harness.view = (conversation) => server.of(conversation)
+  const fetch = answerReadsWith(async (input, init) => {
+    const path = input as string
+    const subscription = server.handle(path, init)
+    if (subscription) return subscription
+    if (path.endsWith('/preferences')) return Response.json({ result: harness.preferences })
+    if (path.endsWith('/setPreference')) {
+      const { args } = JSON.parse(init?.body as string) as {
+        args: { key: keyof TranscriptPreferences; value: boolean | 'toggle' }
+      }
+      harness.writes.push({ ...args, by: new Headers(init?.headers).get('x-ultimate-source') })
+      if (harness.rejectWrite) return Response.json({ error: 'Write rejected' }, { status: 500 })
+      harness.preferences[args.key] =
+        args.value === 'toggle' ? !harness.preferences[args.key] : args.value
+    }
+    return Response.json({ result: null })
+  })
   const page = createStore({
-    fetch: async (path, init) => server.handle(path as string, init) ?? Response.json({ ok: true }),
+    fetch,
     eventSource: (url) => {
       const source = new FakeSource(url)
       harness.sources.push(source)
       return source
     },
   })
+  const api = createApi(page, { fetch })
   return {
     store: page,
     registry: createRegistry(),
-    uiState: createUiState(harness.write),
-    api: { action: harness.action },
+    uiState: createUiState(undefined),
+    reads: createReads(api, page),
+    api: {
+      ...api,
+      action(
+        ref: typeof NarrateAction,
+        request: NarrateRequest,
+        options: Parameters<typeof harness.action>[2],
+      ) {
+        return ref.name === 'narrate'
+          ? harness.action(ref, request, options)
+          : api.action(ref, request, options)
+      },
+    },
     reportWhen: vi.fn<(kind: string, extension: string, error: unknown) => void>(),
   }
 })
 
-const enabledKey = 'ext.compact-transcript.enabled'
-const narratorKey = 'ext.compact-transcript.narrator'
+beforeEach(() => {
+  harness.preferences = { enabled: true, narrator: true }
+  harness.writes = []
+  harness.rejectWrite = false
+})
+
+let revision = 0
+const announcePreferences = () => {
+  harness.sources.at(-1)!.send('system', {
+    process: { pid: 12, generation: 1 },
+    configuration: { settings: ++revision, agents: 0, models: 0 },
+  } as never)
+}
+
 const conversations = ['ultimate', 'thread', 'branch', 'coordinator', 'worker', 'scout'].map(
   (label, i) => ({ id: (i + 1) as ConversationId, label, title: label }),
 )
@@ -104,7 +152,6 @@ it('folds every conversation by default and follows attributed Settings and pale
     addEventListener() {},
     removeEventListener() {},
   }))
-  harness.write.mockResolvedValue({ ok: true, rev: 1 })
   store.show(1 as never)
   store.start()
   onTestFinished(() => store.stop())
@@ -181,54 +228,36 @@ it('folds every conversation by default and follows attributed Settings and pale
     page.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Live work summary"]')!
   expect(narrator().getAttribute('aria-checked')).toBe('true')
   narrator().click()
-  await uiState.flush()
+  await settle()
   flush()
   expect(narrator().getAttribute('aria-checked')).toBe('false')
   expect(page.textContent).toContain('On · narrator off')
-  expect(harness.write).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      ops: [expect.objectContaining({ key: narratorKey, value: false, who: 'person' })],
-    }),
-    'person',
-    undefined,
-  )
+  expect(harness.writes.at(-1)).toEqual({ key: 'narrator', value: false, by: 'person' })
 
   control().click()
-  await uiState.flush()
+  await settle()
   flush()
   expect(control().getAttribute('aria-checked')).toBe('false')
   expect(narrator().disabled).toBe(true)
   expect(page.querySelectorAll('[data-folded="no"]')).toHaveLength(6)
   expect(page.querySelectorAll('[data-plain]')).toHaveLength(6)
-  expect(harness.write).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      ops: [expect.objectContaining({ key: enabledKey, value: false, who: 'person' })],
-    }),
-    'person',
-    undefined,
-  )
+  expect(harness.writes.at(-1)).toEqual({ key: 'enabled', value: false, by: 'person' })
 
   writingAs('agent', () => runCommand('compact-transcript.toggle'))
   await settle()
-  await uiState.flush()
+  announcePreferences()
+  await settle()
   flush()
   expect(control().getAttribute('aria-checked')).toBe('true')
   expect(page.querySelectorAll('[data-folded="yes"]')).toHaveLength(6)
-  expect(harness.write).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      ops: [expect.objectContaining({ key: enabledKey, value: true, who: 'agent' })],
-    }),
-    'agent',
-    undefined,
-  )
+  expect(harness.writes.at(-1)).toEqual({ key: 'enabled', value: 'toggle', by: 'agent' })
 
-  harness.write.mockRejectedValueOnce(new Error('Write rejected'))
+  harness.rejectWrite = true
   control().click()
-  flush()
-  expect(control().getAttribute('aria-checked')).toBe('false')
-  await uiState.flush()
+  await settle()
   flush()
   expect(control().getAttribute('aria-checked')).toBe('true')
+  expect(page.textContent).toContain('Write rejected')
   expect(page.querySelectorAll('[data-folded="yes"]')).toHaveLength(6)
 })
 
@@ -365,7 +394,10 @@ async function narratorHarness(runKey: string, onFinished: (cleanup: () => void)
   await registry.setLoaders({
     'extensions/compact-transcript/web.solid.tsx': async () => ({ default: compactTranscript }),
   })
-  uiState.receive({ [UI_REVISION]: 1, [enabledKey]: true, [narratorKey]: true })
+  store.show(1 as never)
+  store.start()
+  harness.sources.at(-1)!.open()
+  onFinished(() => store.stop())
   const [shown, show] = createSignal(true)
   const [input, setInput] = createSignal<WorkNarratorInput>({
     conversationId: 10 as ConversationId,
@@ -380,6 +412,8 @@ async function narratorHarness(runKey: string, onFinished: (cleanup: () => void)
       <Narration input={input} />
     </Show>
   ))
+  await vi.advanceTimersByTimeAsync(0)
+  flush()
   const update = (patch: Partial<WorkNarratorInput>) => {
     setInput((value) => ({ ...value, ...patch }))
     flush()
@@ -467,13 +501,15 @@ it('aborts in-flight work on settle, run change, disable and unmount', async ({
   expect(beforeRunChange.aborted).toBe(true)
   await advance(600)
   const beforeDisable = lastSignal()
-  uiState.receive({ [UI_REVISION]: 1, [narratorKey]: false })
-  flush()
+  harness.preferences.narrator = false
+  announcePreferences()
+  await advance(0)
   expect(beforeDisable.aborted).toBe(true)
   await advance(5000)
   expect(harness.action).toHaveBeenCalledTimes(3)
-  uiState.receive({ [UI_REVISION]: 1, [narratorKey]: true })
-  flush()
+  harness.preferences.narrator = true
+  announcePreferences()
+  await advance(0)
   await advance(600)
   const beforeUnmount = lastSignal()
   show(false)

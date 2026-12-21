@@ -321,11 +321,12 @@ it('until a control’s state wakes on its change, by label or by ref, and a mis
   const waitThenToggle = (target: string) =>
     `(async () => { const ui = window.ultimate.ui; const [{ ref }] = await ui.query({ text: 'Weekly digest' }); const target = ${target}; let toggled = false; let early = false; const waiting = window.ultimate.until({ ui: target, is: { checked: !document.querySelector('[aria-label="Weekly digest"]').matches('[aria-checked="true"]') } }, { timeoutMs: 5000 }).then((found) => { early = !toggled; return found }); await new Promise((later) => setTimeout(later, 300)); toggled = true; document.querySelector('[aria-label="Weekly digest"]').click(); const found = await waiting; return { early, same: found.ref === ref, checked: found.checked } })()`
   const value = await drive([
+    { until: { ui: 'Weekly digest' } },
     { eval: waitThenToggle("'Weekly digest'") },
     { eval: waitThenToggle('ref') },
   ])
-  expect(value(1)).toEqual({ early: false, same: true, checked: true })
-  expect(value(2)).toEqual({ early: false, same: true, checked: false })
+  expect(value(2)).toEqual({ early: false, same: true, checked: true })
+  expect(value(3)).toEqual({ early: false, same: true, checked: false })
 })
 
 // A failed act reported OK and the script ran on into timeouts that hid its error (#919059).

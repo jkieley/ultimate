@@ -535,7 +535,7 @@ function Hairline(props: { signal: 'idle' | 'running' | 'listening'; level: numb
       aria-hidden="true"
       class={cn(
         'pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden transition-colors',
-        props.signal === 'idle' && 'bg-brand/0 group-focus-within/keel:bg-brand/70',
+        props.signal === 'idle' && 'bg-project/0 group-focus-within/keel:bg-project/80',
       )}
       data-ui="prompt-hairline"
     >

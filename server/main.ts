@@ -22,7 +22,7 @@ import { every } from '../lib/timers.shared.ts'
 import { realpath } from 'node:fs/promises'
 import { extensionModules } from './vite-extensions.ts'
 import { createWeb } from './web.ts'
-import { admit, createAccess } from './request-security.ts'
+import { admit, createAccess, credentialedPrerender } from './request-security.ts'
 import { reportCore, settleReacquiredSwap } from './supervisor-protocol.ts'
 import { viteLogger } from './vite-logger.ts'
 import type { Notice } from '../shared/protocol.ts'
@@ -144,7 +144,7 @@ export async function prepareServer(options: Partial<ServerOptions> = {}) {
           response.end()
           return
         }
-        await web!.handle(request, response)
+        await web!.handle(request, response, credentialedPrerender(request, port))
       })().catch(() => {
         if (!response.headersSent) response.writeHead(500)
         response.end('Internal server error')
@@ -272,6 +272,7 @@ export async function prepareServer(options: Partial<ServerOptions> = {}) {
     processInfo,
     access.origins,
     () => web.info(),
+    () => extensions.agentsChanged(),
   )
   const openExtensionsThenServeApi = async (harness: OpenHost) => {
     opened = harness

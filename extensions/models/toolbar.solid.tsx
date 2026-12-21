@@ -1,21 +1,32 @@
 import { Check, ChevronDown, Cpu, LoaderCircle, Search } from '@lucide/solid'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { Button } from '@/components/ui/button.solid.tsx'
 import { Kbd } from '@/components/ui/kbd.solid.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.solid.tsx'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control.solid.tsx'
-import { cn, errorMessage, Provided, useDialog, useModels, writingAs } from '@/sdk/solid'
+import {
+  cn,
+  errorMessage,
+  Provided,
+  useDialog,
+  useModels,
+  useProvided,
+  writingAs,
+} from '@/sdk/solid'
 import { DEFAULT_FAMILY, familyTitle } from '../../lib/families.shared.ts'
 import type { FamiliesView, FamilyView } from './refs.ts'
 import { familyOf, modelIdOf, runsOn, thinkingOf } from './family-state.web.ts'
 import { FamilyDot, PickContext, useCurrentModel, useFamilies } from './readers.solid.tsx'
-import { FastMode } from './options.web.ts'
+import { FastMode, RequestedSpeed } from './options.web.ts'
+import type { Speed } from './options.web.ts'
 import { dialogs, modelKey, pickerTarget } from './state.web.ts'
 import type { ModelInfo, ModelPick, ThinkingLevel } from './state.web.ts'
 
 const toolbarButton =
   'flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-md px-2 font-mono text-[0.7188rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-open:bg-accent data-open:text-foreground'
-const Down = () => <ChevronDown class="size-3 shrink-0 opacity-60 @max-md:hidden" />
+const Down = (props: { class?: string }) => (
+  <ChevronDown class={cn('size-3 shrink-0 opacity-60 @max-md:hidden', props.class)} />
+)
 
 export function PickControl(props: { pick: ModelPick }) {
   return (
@@ -32,11 +43,7 @@ export function ModelControl() {
   const families = useFamilies()
   const models = useModels()
   const gone = () => !!models() && !!current.ref() && !current.model()
-  const family = createMemo(() =>
-    gone()
-      ? undefined
-      : familyOf(families(), current.ref(), current.thinking(), current.recorded()),
-  )
+  const family = createMemo(() => (gone() ? undefined : familyOf(families(), current.recorded())))
   const moveTo = createMemo(() => {
     if (!gone() || !current.byId) return undefined
     const named = families()?.families.find(
@@ -72,29 +79,7 @@ export function ModelControl() {
           const [open, setOpen] = useDialog(dialog)
           return (
             <Popover onOpenChange={setOpen} open={open()}>
-              <PopoverTrigger
-                aria-label={current.label}
-                class={cn(toolbarButton, 'min-w-0 shrink')}
-                title={[
-                  family() ? familyTitle(family()!.name) : undefined,
-                  current.ref()?.modelId ?? 'no model',
-                  current.model()?.reasoning
-                    ? `thinking ${current.thinking() ?? 'off'}`
-                    : undefined,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              >
-                <Trigger
-                  family={family()}
-                  modelId={current.ref()?.modelId}
-                  thinking={
-                    !current.byId && current.model()?.reasoning
-                      ? (current.thinking() ?? 'off')
-                      : undefined
-                  }
-                />
-              </PopoverTrigger>
+              <Trigger current={current} family={family()} />
               <PopoverContent
                 align="start"
                 aria-label={`${current.label} options`}
@@ -141,25 +126,91 @@ export function ModelControl() {
   )
 }
 
-function Trigger(props: {
-  family: FamilyView | undefined
-  modelId: string | undefined
-  thinking: ThinkingLevel | undefined
-}) {
+const speeds: Record<Speed, string> = {
+  standard: 'Standard',
+  fast: 'Fast',
+  'ultra-fast': 'Ultra-fast',
+  unknown: 'Unknown',
+}
+
+function Trigger(props: { current: Current; family: FamilyView | undefined }) {
+  const byId = untrack(() => props.current.byId)
+  const ref = () => props.current.ref()
+  const modelId = () => ref()?.modelId ?? 'no model'
+  const selectedKey = () => {
+    const selected = ref()
+    return selected ? `${selected.provider}/${selected.modelId}` : ''
+  }
+  const family = () => (props.family ? familyTitle(props.family.name) : undefined)
+  const requested = byId
+    ? useProvided(RequestedSpeed, () => ({
+        model: selectedKey(),
+        family: props.current.recorded(),
+      }))
+    : undefined
+  const speed = (): Speed | undefined =>
+    requested ? (ref() ? (requested() ?? 'standard') : 'unknown') : undefined
+  const thinking = () =>
+    byId || props.current.model()?.reasoning ? (props.current.thinking() ?? 'off') : undefined
+  const description = () => {
+    const level = thinking()
+    const tier = speed()
+    return [
+      byId ? (family() ? `${family()} family` : 'No family') : family(),
+      byId ? selectedKey() || modelId() : modelId(),
+      level && `thinking ${level}`,
+      tier && (tier === 'unknown' ? 'requested speed unknown' : `requested speed ${speeds[tier]}`),
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
   return (
-    <>
+    <PopoverTrigger
+      aria-label={props.current.label}
+      aria-description={byId ? description() : undefined}
+      class={cn(
+        toolbarButton,
+        'min-w-0 shrink',
+        byId &&
+          'max-w-80 text-left @max-[40rem]:grid @max-[40rem]:h-9 @max-[40rem]:grid-cols-[auto_minmax(0,1fr)] @max-[40rem]:content-center @max-[40rem]:gap-y-0 @max-[40rem]:px-1.5',
+      )}
+      title={description()}
+    >
       <Show when={props.family} fallback={<Cpu class="size-3.5 shrink-0" />}>
-        {(family) => <FamilyDot color={family().color} class="mx-0.5" />}
+        {(chosen) => <FamilyDot color={chosen().color} class="mx-0.5" />}
       </Show>
-      <span class={cn('truncate', props.modelId ? 'text-foreground/85' : 'text-warning')}>
-        {props.family ? familyTitle(props.family.name) : (props.modelId ?? 'no model')}
+      <span class={cn('min-w-0 truncate', ref() ? 'text-foreground/85' : 'text-warning')}>
+        {byId ? modelId() : (family() ?? modelId())}
       </span>
-      <Show when={props.thinking}>
-        <span class="shrink-0 opacity-50">·</span>
-        <span class="shrink-0">{props.thinking}</span>
+      <Show when={thinking()}>
+        <span class={cn('shrink-0 opacity-50', byId && '@max-[40rem]:hidden')}>·</span>
+        <span
+          class={cn(
+            'flex shrink-0 items-center gap-1.5',
+            byId && '@max-[40rem]:col-span-2 @max-[40rem]:gap-1 @max-[40rem]:text-[0.6875rem]',
+          )}
+        >
+          <span>{thinking()}</span>
+          <Show when={speed()}>
+            {(tier) => (
+              <>
+                <span class="opacity-50">·</span>
+                <span
+                  class={cn(
+                    'whitespace-nowrap',
+                    (tier() === 'fast' || tier() === 'ultra-fast') && 'text-brand',
+                    tier() === 'unknown' && 'opacity-60',
+                  )}
+                >
+                  {speeds[tier()]}
+                </span>
+              </>
+            )}
+          </Show>
+        </span>
       </Show>
-      <Down />
-    </>
+      <Down class={byId ? '@max-[40rem]:hidden' : undefined} />
+    </PopoverTrigger>
   )
 }
 

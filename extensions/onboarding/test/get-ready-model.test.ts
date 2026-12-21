@@ -10,7 +10,7 @@ import type { ConversationId, JsonObject } from '@earendil-works/pi-durable'
 import { ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
 import { expect, it } from 'vitest'
 import { Messages } from '../../messages/api.ts'
-import { Family } from '../../models/api.ts'
+import { Family } from '../../../shared/model-family.ts'
 import { context } from '../../../server/harness.ts'
 import { fauxServer, post, removeTemp, temp, until } from '../../../test/helpers.ts'
 

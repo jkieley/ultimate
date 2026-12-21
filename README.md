@@ -32,6 +32,8 @@ What Ultimate is and why it exists, in plain words: [danielgriesser.com/ultimate
   to every project.
 - **Built-ins you switch on and off.** A fresh Ultimate is Pi's coding agent with its built-ins: subagents, goals,
   documents, automations, remote access and the rest ship in the clone (see "Building blocks" below).
+- **Inbox on your Mac.** The [native menu bar companion](macos/inbox/README.md) shows what waits on you across local
+  projects and sends macOS notifications that open the exact item in Chrome.
 - **A forest of conversation trees.** Talk to @ultimate in its conversation: it starts coordinator branches that do
   the work and report back (see "How work is organised" below).
 - **You can build whole applications in it, too.** A surface is a full-screen app next to the docked agent.
@@ -211,6 +213,10 @@ is its own dedicated Ultimate process, on one machine or across several, and one
 reads their conversations, messages their @ultimate and watches their status; for example, a hub project whose
 @ultimate checks the other projects and starts work in them. That is why every project gets its own process and
 state home instead of one server for all of them.
+
+On one machine, open projects share personal settings and the model catalog. Trusted project overrides still win in
+that project. A verified core landing also updates running supervisors using the exact same Ultimate checkout, once
+each can restart safely. Private previews keep their own settings and catalog.
 
 The building blocks that make it possible:
 

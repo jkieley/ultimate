@@ -102,7 +102,6 @@ function Picker(props: { close: () => void }) {
     target: pickedFor,
     ref,
     model: currentInCatalog,
-    thinking,
     recorded,
     loading,
     select,
@@ -121,9 +120,7 @@ function Picker(props: { close: () => void }) {
     () => new Map(models()?.providers.map((provider) => [provider.id, provider])),
   )
   const current = createMemo(() =>
-    models() && !currentInCatalog()
-      ? undefined
-      : familyOf(families(), ref(), thinking(), recorded())?.name,
+    models() && !currentInCatalog() ? undefined : familyOf(families(), recorded())?.name,
   )
   const shownFamilies = createMemo(() =>
     (families()?.families ?? []).filter((family) => {

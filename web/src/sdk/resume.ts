@@ -22,10 +22,14 @@ export const resumed = previousPageCover !== null
 export const covered = () => covering
 
 let previousPlace = ((): Place | undefined => {
+  const navigation = performance.getEntriesByType('navigation')[0] as
+    | PerformanceNavigationTiming
+    | undefined
+  if (navigation?.type !== 'reload') return undefined
   const stored = JSON.parse(sessionStorage.getItem(placeKey) ?? 'null') as
-    | (Place & { at: number })
+    | (Place & { at: number; url: string })
     | null
-  return stored && Date.now() - stored.at < placeFreshMs ? stored : undefined
+  return stored?.url === location.href && Date.now() - stored.at < placeFreshMs ? stored : undefined
 })()
 const previousKept = new Map(Object.entries(previousPlace?.kept ?? {}))
 const keepers = new Map<string, () => unknown>()
@@ -52,7 +56,11 @@ function placeForNextPage() {
 function keepPlace() {
   try {
     const place = placeForNextPage()
-    if (place) sessionStorage.setItem(placeKey, JSON.stringify({ ...place, at: Date.now() }))
+    if (place)
+      sessionStorage.setItem(
+        placeKey,
+        JSON.stringify({ ...place, url: location.href, at: Date.now() }),
+      )
     else sessionStorage.removeItem(placeKey)
   } catch {
     sessionStorage.removeItem(placeKey)
@@ -115,7 +123,7 @@ function captureForNextPage() {
     })
     .join('\n')
   try {
-    sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), html, css }))
+    sessionStorage.setItem(key, JSON.stringify({ url: location.href, at: Date.now(), html, css }))
   } catch {
     sessionStorage.removeItem(key)
   }

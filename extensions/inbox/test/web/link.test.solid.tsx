@@ -17,7 +17,7 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
 import { uiState } from '../../../../web/src/sdk/client.ts'
 import { events } from '../../../../web/src/sdk/solid.ts'
 import { LinkOverlay } from '../../chrome.solid.tsx'
-import { FILTER, SELECTED } from '../../items.web.ts'
+import { FILTER, SELECTED } from '../../items.shared.ts'
 
 it('shows the linked question and Show open questions under Questions, whatever filter was saved', () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {} }))

@@ -32,6 +32,10 @@ import {
 } from '../shared/protocol.ts'
 import { listModels } from './models.ts'
 import { hostDefault } from '../lib/agents.ts'
+import { DEFAULT_FAMILY } from '../lib/families.shared.ts'
+import { readFamilies } from '../lib/families-settings.ts'
+import { configure as configureAgent } from '@earendil-works/pi-durable'
+import { Family } from '../shared/model-family.ts'
 import { expandSkillCommand } from './skills.ts'
 import type { Extensions } from './extensions.ts'
 import { context } from './harness.ts'
@@ -821,13 +825,13 @@ export async function createApi(
             {
               ownership: { kind: 'ownerless' },
               agent: { cwd, ...(await hostDefault(host)) },
+              init: async (tx, id) => {
+                ;(await tx.doc(Family, id)).name = DEFAULT_FAMILY
+                if (title) (await tx.doc(Metadata, id)).title = title
+              },
             },
             context,
           )
-          if (title)
-            await created.commit(async (tx) => {
-              ;(await tx.doc(Metadata, created.id)).title = title
-            }, context)
           await refreshing
           json(201, { id: created.id })
           return true
@@ -1006,7 +1010,31 @@ export async function createApi(
                     )
                 }
               }
-              await conversation.configure(configure, context)
+              const family = data.family === undefined ? undefined : text(data.family, 'family')
+              if (family !== undefined) {
+                if (!configure.model)
+                  throw new HttpError(400, 'Selecting a family requires a model')
+                const { families } = await readFamilies(host.userHome, host.projectRoot)
+                if (!Object.hasOwn(families, family))
+                  throw new HttpError(400, 'Unknown model family')
+              }
+              await conversation.commit(async (tx) => {
+                await configureAgent(tx, conversation.id, configure)
+                const selection = await tx.doc(Family, conversation.id)
+                if (configure.model) {
+                  selection.name = family ?? null
+                  if (family === undefined) {
+                    selection.pinned = true
+                    delete selection.picked
+                  } else {
+                    delete selection.pinned
+                    selection.picked = true
+                  }
+                  delete selection.thinking
+                } else if (selection.name && configure.thinkingLevel !== undefined) {
+                  selection.thinking = configure.thinkingLevel
+                }
+              }, context)
               json(200, { ok: true })
               break
             }

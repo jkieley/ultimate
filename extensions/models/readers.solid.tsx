@@ -1,42 +1,34 @@
-import { createContext, createEffect, createMemo, onSettled, useContext } from 'solid-js'
+import { createContext, createMemo, useContext } from 'solid-js'
 import {
   api,
+  ROOT,
+  useAction,
   cn,
   useAgent,
   useConversation,
   useConversationId,
   useDoc,
-  useExternal,
   useModels,
   useSystem,
   writingAs,
 } from '@/sdk/solid'
 import type { ConversationId } from '@earendil-works/pi-durable'
 import { familyColor } from '../../lib/families.shared.ts'
-import { familiesCache, familyOf, refresh, refreshFor, thinkingOf } from './family-state.web.ts'
-import { FamiliesAction, FamilyDoc, SetFamilyAction } from './refs.ts'
+import { familyOf, thinkingOf } from './family-state.web.ts'
+import { FamiliesAction, FamilyDoc } from './refs.ts'
 import type { FamilyView } from './refs.ts'
 import { notePick, thinkingDialog } from './state.web.ts'
 import type { ModelPick, ModelRef, PickerTarget, ThinkingLevel } from './state.web.ts'
 
-const fetchFamilies = () => api.action(FamiliesAction, null)
-
-export function useFamilies() {
-  const families = useExternal(familiesCache.get, familiesCache.subscribe)
+export function useFamilyRead() {
   const system = useSystem()
-  const revision = createMemo(
-    () => `${system()?.code.sha} ${JSON.stringify(system()?.project.settings)}`,
-  )
-  createEffect(revision, (next) => {
-    void refreshFor(next, fetchFamilies)
+  return useAction(FamiliesAction, null, {
+    conversation: ROOT,
+    on: () => [system()?.configuration?.settings, system()?.configuration?.agents],
   })
-  onSettled(() => {
-    const reload = () => void refresh(fetchFamilies)
-    addEventListener('focus', reload)
-    return () => removeEventListener('focus', reload)
-  })
-  return families
 }
+
+export const useFamilies = () => useFamilyRead().data
 
 export function FamilyDot(props: { color: string | undefined; class?: string }) {
   return (
@@ -55,9 +47,15 @@ export async function selectModel(
   family: FamilyView | null = null,
 ) {
   const level = family && thinkingOf(family)
-  await api.configure({ model, ...(level ? { thinkingLevel: level } : {}) }, id)
   await writingAs(source, () =>
-    api.action(SetFamilyAction, { family: family?.name ?? null }, { conversationId: id }),
+    api.configure(
+      {
+        model,
+        ...(level ? { thinkingLevel: level } : {}),
+        ...(family ? { family: family.name } : {}),
+      },
+      id,
+    ),
   )
   notePick()
 }
@@ -65,9 +63,7 @@ export async function selectModel(
 export function useConversationFamily() {
   const current = conversationModel()
   const families = useFamilies()
-  return createMemo(() =>
-    familyOf(families(), current.ref(), current.thinking(), current.recorded()),
-  )
+  return createMemo(() => familyOf(families(), current.recorded()))
 }
 
 export const PickContext = createContext<ModelPick | null>(null)

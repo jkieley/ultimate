@@ -190,6 +190,7 @@ export function createStore(options: StoreOptions = {}) {
   const retainedConversationLimit = 6
 
   let lastSystemText: string | undefined
+  let modelRequest = 0
   function remember(view: StreamedView, raw?: string) {
     const id = view.conversation.id
     recentViewsWithRawSnapshots.delete(id)
@@ -219,8 +220,9 @@ export function createStore(options: StoreOptions = {}) {
           state.system &&
           (state.system.process.pid !== system.process.pid ||
             state.system.process.generation !== system.process.generation)
+        const catalogChanged = state.system?.configuration?.models !== system.configuration?.models
         set({ system })
-        if (!state.models || restarted) void refreshModels()
+        if (!state.models || restarted || catalogChanged) void refreshModels()
         break
       }
       case 'conversations': {
@@ -727,9 +729,13 @@ export function createStore(options: StoreOptions = {}) {
   }
 
   async function refreshModels() {
+    const current = ++modelRequest
     try {
       const response = await request('/api/models')
-      if (response.ok) set({ models: (await response.json()) as ModelsResponse })
+      if (response.ok) {
+        const models = (await response.json()) as ModelsResponse
+        if (modelRequest === current) set({ models })
+      }
     } catch (error) {
       keepLast(error)
     }

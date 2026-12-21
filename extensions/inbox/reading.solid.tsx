@@ -17,9 +17,9 @@ import {
   since,
   tagOf,
   titleOf,
-} from './items.web.ts'
+} from './items.shared.ts'
 import { ItemActions, LookIcon, looks } from './item.solid.tsx'
-import type { Entry, Look } from './items.web.ts'
+import type { Entry, Look } from './items.shared.ts'
 import type { Item } from './refs.ts'
 
 function OwnCard(props: { item: Item; look: Look; now: number; branch: () => JSX.Element }) {

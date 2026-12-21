@@ -25,6 +25,7 @@ export function ProjectChip() {
         class="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-md px-2 font-sans text-[0.8125rem] font-medium text-foreground/90"
         title={system()?.project.root}
       >
+        <span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-project" />
         <Show when={preview()}>
           <span class="text-muted-foreground max-md:hidden">preview{name() && ' ·'}</span>
         </Show>
@@ -132,7 +133,7 @@ function SurfaceItems() {
               aria-current={active() ? 'page' : undefined}
               class={cn(
                 'h-auto items-center gap-1.5 rounded-none border-y-2 border-transparent px-0.5 font-mono text-[0.7188rem] font-normal lowercase transition-colors outline-none hover:text-foreground focus-visible:border-transparent focus-visible:text-foreground focus-visible:ring-0',
-                active() && 'border-b-brand text-foreground focus-visible:border-b-brand',
+                active() && 'border-b-project text-foreground focus-visible:border-b-project',
               )}
               data-selected={active() || undefined}
               data-surface={surface().id}

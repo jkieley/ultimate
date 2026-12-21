@@ -31,6 +31,27 @@ export const AddAction = actionRef<{ text: string; owner: Item['owner']; key?: s
 /** `{ id }` → the item, ticked or dismissed. */
 export const DoneAction = actionRef<{ id: number }, Item>('inbox', 'done')
 
+/** Built-in items waiting on the user, in Inbox order. A matching revision waits for a change or the deadline. */
+export const WaitingAction = actionRef<
+  { projectRoot: string; since?: string },
+  {
+    revision: string
+    items: { key: string; title: string; kind: 'question' | Item['kind']; at: number }[]
+  }
+>('inbox', 'waiting')
+
+/** `{ origin, digest }` → `{ expiresAt }` (epoch ms). Digest is the lowercase SHA-256 hex of the nonce string. */
+export const ArmWindowPairingAction = actionRef<
+  { origin: string; digest: string },
+  { expiresAt: number }
+>('inbox', 'armWindowPairing')
+
+/** `{ origin, projectRoot, digest }` → whether native Inbox consumed the matching ticket. */
+export const ClaimWindowPairingAction = actionRef<
+  { origin: string; projectRoot: string; digest: string },
+  boolean
+>('inbox', 'claimWindowPairing')
+
 /**
  * A run failed and was reported; the inbox keeps it as a failure item. `owner` is 'user' when no agent was told of
  * it (@ultimate's own failed run), else 'ultimate'. Emit it in the commit that records the report.

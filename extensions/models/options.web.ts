@@ -9,3 +9,8 @@ export type FastModeProps = {
 }
 
 export const FastMode = definePoint<FastModeProps, JSX.Element>('models.fast-mode')
+
+export type RequestedSpeedInput = { model: string; family: string | undefined }
+export type Speed = 'standard' | 'fast' | 'ultra-fast' | 'unknown'
+
+export const RequestedSpeed = definePoint<RequestedSpeedInput, Speed>('models.requested-speed')

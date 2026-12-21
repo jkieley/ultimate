@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { int, obj, opt, str } from '@earendil-works/pi-schema'
 import { Thread } from '../conversations/api.ts'
 import { strEnum } from '../../lib/schema.ts'
@@ -10,8 +11,14 @@ import {
   ROOT_CONVERSATION_ID,
 } from '@earendil-works/pi-durable'
 import type { ConversationId, JsonObject, Tx } from '@earendil-works/pi-durable'
-import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
+import {
+  awaitWithContext,
+  BACKGROUND_CONTEXT as context,
+  withAbortSignal,
+} from '@earendil-works/chord/context'
 import { implementAction } from '../../lib/actions.ts'
+import { onCommit } from '../../lib/commits.ts'
+import { deadline } from '../../lib/timers.shared.ts'
 import {
   clearV2MigrationMarker,
   formatV2MigrationTodo,
@@ -21,8 +28,18 @@ import {
 import { NoticeEvent } from '../../shared/events.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { Standing } from '../subagents/api.ts'
+import { Messages } from '../messages/api.ts'
 import { RunFailed } from './api.ts'
-import { AddAction, InboxDoc, DoneAction } from './refs.ts'
+import { inboxItems, kindOf, plainTitleOf, waitsOnUser } from './items.shared.ts'
+import { pairingOriginPort } from './pairing.shared.ts'
+import {
+  AddAction,
+  ArmWindowPairingAction,
+  ClaimWindowPairingAction,
+  InboxDoc,
+  DoneAction,
+  WaitingAction,
+} from './refs.ts'
 import type { Item } from './refs.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
 
@@ -194,10 +211,52 @@ export async function noteFor(tx: Tx, conversationId: ConversationId, now: numbe
   }
 }
 
+export const pollActions = ['waiting']
+
 const field = (args: unknown, name: string) =>
   args && typeof args === 'object' ? (args as Record<string, unknown>)[name] : undefined
 
+const windowPairingLifetimeMs = 90_000
+const windowPairings = new Map<string, { digest: string; expiresAt: number }>()
+
+async function windowPairingOrigin(host: ExtensionHost, args: unknown) {
+  const origin = field(args, 'origin')
+  if (typeof origin !== 'string') return undefined
+  const port = pairingOriginPort(origin)
+  if (!port || port !== (new URL(host.system().process.url).port || '80')) return undefined
+  const project = (await host.projects()).find((candidate) => candidate.current)
+  if (project?.root !== host.projectRoot || project.running?.url !== `http://127.0.0.1:${port}`)
+    return undefined
+  return origin
+}
+
 export const actions = {
+  armWindowPairing: implementAction(ArmWindowPairingAction, async (args, { host }) => {
+    const digest = field(args, 'digest')
+    if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest))
+      throw new Error(
+        'Window pairing requires a lowercase SHA-256 digest. Run the pairing command again.',
+      )
+    const origin = await windowPairingOrigin(host, args)
+    if (!origin) throw new Error('Open the local Ultimate app window to pair with native Inbox.')
+    const expiresAt = Date.now() + windowPairingLifetimeMs
+    windowPairings.set(origin, { digest, expiresAt })
+    return { expiresAt }
+  }),
+  claimWindowPairing: implementAction(ClaimWindowPairingAction, async (args, { host }) => {
+    if (field(args, 'projectRoot') !== host.projectRoot) return false
+    const origin = await windowPairingOrigin(host, args)
+    if (!origin) return false
+    const ticket = windowPairings.get(origin)
+    if (!ticket) return false
+    if (Date.now() >= ticket.expiresAt) {
+      windowPairings.delete(origin)
+      return false
+    }
+    if (field(args, 'digest') !== ticket.digest) return false
+    windowPairings.delete(origin)
+    return true
+  }),
   add: implementAction(AddAction, (args, { host }) =>
     host
       .harness()
@@ -209,6 +268,64 @@ export const actions = {
   done: implementAction(DoneAction, (args, { host }) =>
     host.harness().commit((tx) => mark(tx, field(args, 'id')), context),
   ),
+  waiting: implementAction(WaitingAction, async (args, { host, signal }) => {
+    if (field(args, 'projectRoot') !== host.projectRoot)
+      throw new Error('Project does not match this instance. Refresh the local project list.')
+    const since = field(args, 'since')
+    if (since !== undefined && typeof since !== 'string')
+      throw new Error('Expected a revision string')
+
+    const harness = host.harness()
+    const caller = withAbortSignal(signal, context)
+    let changed = Promise.withResolvers<void>()
+    let dirty = false
+    let expired = false
+    const stop = onCommit(harness, ({ changes }) => {
+      if (
+        changes.some(
+          (change) =>
+            change.type === 'document' &&
+            change.conversationId === ROOT_CONVERSATION_ID &&
+            (change.record.kind === Messages.definition.kind ||
+              change.record.kind === Inbox.definition.kind),
+        )
+      ) {
+        dirty = true
+        changed.resolve()
+      }
+    })
+    const cancelDeadline = deadline(15_000, () => {
+      expired = true
+      changed.resolve()
+    })
+    try {
+      for (;;) {
+        dirty = false
+        const [board, todos] = await Promise.all([
+          harness.snapshot(Messages, ROOT_CONVERSATION_ID, caller),
+          harness.snapshot(Inbox, ROOT_CONVERSATION_ID, caller),
+        ])
+        signal.throwIfAborted()
+        if (!dirty || expired) {
+          const items = inboxItems(board?.messages, undefined, todos?.items)
+            .filter(waitsOnUser)
+            .flatMap((entry) => {
+              const kind = kindOf(entry)
+              return kind
+                ? [{ key: entry.key, title: plainTitleOf(entry), kind, at: entry.at }]
+                : []
+            })
+          const revision = createHash('sha256').update(JSON.stringify(items)).digest('hex')
+          if (revision !== since || expired) return { revision, items }
+        }
+        await awaitWithContext(changed.promise, caller)
+        changed = Promise.withResolvers<void>()
+      }
+    } finally {
+      stop()
+      cancelDeadline()
+    }
+  }),
 }
 
 const callerIsUltimate = async (tx: Tx, id: ConversationId) =>

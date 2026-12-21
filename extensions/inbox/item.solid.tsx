@@ -22,7 +22,7 @@ import {
   writingAs,
 } from '@/sdk/solid'
 import { StandingAction } from '../subagents/refs.ts'
-import type { Look } from './items.web.ts'
+import type { Look } from './items.shared.ts'
 import { DoneAction } from './refs.ts'
 import type { Item } from './refs.ts'
 

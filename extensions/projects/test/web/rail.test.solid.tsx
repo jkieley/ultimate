@@ -106,7 +106,10 @@ function setVisibility(state: DocumentVisibilityState) {
   flush()
 }
 
+import { allCommands } from '../../../../web/src/sdk/actions.ts'
 import { registry, store } from '../../../../web/src/sdk/client.ts'
+import { ExtensionName } from '../../../../web/src/sdk/hooks.ts'
+import { ProjectBindings } from '../../bindings.solid.tsx'
 import { OpeningBar, Rail } from '../../rail.solid.tsx'
 import { PhoneButton, Picker } from '../../picker.solid.tsx'
 
@@ -150,7 +153,12 @@ beforeEach(async () => {
   harness.sources[0].open()
   await vi.advanceTimersByTimeAsync(5_000)
 })
-afterEach(() => store.stop())
+afterEach(() => {
+  setVisibility('hidden')
+  Reflect.deleteProperty(HTMLScriptElement, 'supports')
+  Reflect.deleteProperty(document, 'prerendering')
+  store.stop()
+})
 
 async function advance(ms: number) {
   await vi.advanceTimersByTimeAsync(ms)
@@ -160,6 +168,9 @@ async function advance(ms: number) {
 async function mount() {
   const container = renderSolid(() => (
     <>
+      <ExtensionName value="projects">
+        <ProjectBindings />
+      </ExtensionName>
       <Rail />
       <OpeningBar />
     </>
@@ -179,10 +190,10 @@ it('lists projects by name, leaves the current project unfocusable, and an agent
       ['ultimate', null, 'Ultimate · :4747 · working · this tab'],
       [
         'ultimate-eval',
-        'http://127.0.0.1:4748/?conversation=',
+        'http://localhost:4748/?conversation=',
         'Ultimate Eval · :4748 · 2 for you',
       ],
-      ['my-app', 'http://127.0.0.1:4750/?conversation=', 'My App · owner/my-app · :4750'],
+      ['my-app', 'http://localhost:4750/?conversation=', 'My App · owner/my-app · :4750'],
     ],
   )
   const currentRow = container.querySelector<HTMLButtonElement>('button[aria-current="page"]')!
@@ -377,9 +388,9 @@ it('gives way to another extension’s rail and to a phone', async () => {
   resize(false)
   flush()
   expect(container.querySelector('nav')).toBeNull()
-  const suppressed = calls('list') + calls('pin')
+  const [phoneReads, phonePins] = [calls('list'), calls('pin')]
   await advance(60_000)
-  expect(calls('list') + calls('pin')).toBe(suppressed)
+  expect([calls('list'), calls('pin')]).toEqual([phoneReads + 2, phonePins])
   resize(true)
   flush()
   expect(container.querySelector('nav')).not.toBeNull()
@@ -392,9 +403,30 @@ it('gives way to another extension’s rail and to a phone', async () => {
   })
   flush()
   expect(container.querySelector('nav')).toBeNull()
-  const beside = calls('list') + calls('pin')
-  await advance(60_000)
-  expect(calls('list') + calls('pin')).toBe(beside)
+  const [besideReads, besidePins] = [calls('list'), calls('pin')]
+  await advance(4_000)
+  expect([calls('list'), calls('pin')]).toEqual([besideReads + 1, besidePins])
+  await registry.setLoaders({})
+})
+
+it('replaces jump commands when the ordered list changes without leaving empty shortcut rows', async () => {
+  await registry.setLoaders({ '/extensions/projects/web.solid.tsx': async () => ({ default: {} }) })
+  await mount()
+  const commands = () =>
+    allCommands()
+      .filter((command) => command.id.startsWith('projects.jump.'))
+      .map(({ id, title }) => [id, title])
+  expect(commands()).toEqual([
+    ['projects.jump.1', 'Go to Ultimate (this project)'],
+    ['projects.jump.2', 'Go to Ultimate Eval'],
+    ['projects.jump.3', 'Go to My App'],
+  ])
+  harness.projects = [harness.projects[2], harness.projects[0]]
+  await advance(4_000)
+  expect(commands()).toEqual([
+    ['projects.jump.1', 'Go to My App'],
+    ['projects.jump.2', 'Go to Ultimate (this project)'],
+  ])
   await registry.setLoaders({})
 })
 
@@ -421,8 +453,8 @@ it('groups other machines under their label, links them to their tailnet address
   const rows = [...container.querySelectorAll<HTMLElement>('[data-project]')]
   expect(rows.map((row) => [row.getAttribute('href'), row.ariaLabel])).toEqual([
     [null, 'Ultimate · :4747 · working · this tab'],
-    ['http://127.0.0.1:4748/?conversation=', 'Ultimate Eval · :4748 · 2 for you'],
-    ['http://127.0.0.1:4750/?conversation=', 'My App · owner/my-app · :4750'],
+    ['http://localhost:4748/?conversation=', 'Ultimate Eval · :4748 · 2 for you'],
+    ['http://localhost:4750/?conversation=', 'My App · owner/my-app · :4750'],
     ['https://laptop.tail1234.ts.net:4747/?conversation=', 'My App · laptop · :4747 · working'],
     ['https://tower.tail1234.ts.net:4748/?conversation=', 'Game · :4748 · offline'],
   ])
@@ -520,4 +552,76 @@ it('rings a tile amber while a question waits, even while it works, and glows on
   harness.projects = [harness.projects[0], { ...harness.projects[1], busy: 0 }]
   await advance(4_000)
   expect(swatch().className).not.toContain('animate-glow')
+})
+
+function emulatePrerender() {
+  Object.defineProperty(HTMLScriptElement, 'supports', { configurable: true, value: () => true })
+  Object.defineProperty(document, 'prerendering', { configurable: true, value: false })
+}
+
+it('warms a rail link only after deliberate pointer intent and preserves native modified clicks', async () => {
+  emulatePrerender()
+  const container = await mount()
+  const row = container.querySelector<HTMLElement>('[data-project="ultimate-eval"]')!
+  const rules = () => document.querySelector('script[type="speculationrules"]')
+  row.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))
+  await advance(149)
+  expect(rules()).toBeNull()
+  await advance(1)
+  expect(rules()?.textContent).toContain(row.getAttribute('href'))
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })
+  row.addEventListener(
+    'click',
+    (event) => {
+      expect(event.defaultPrevented).toBe(false)
+      event.preventDefault()
+    },
+    { once: true },
+  )
+  row.dispatchEvent(click)
+  row.dispatchEvent(new PointerEvent('pointerleave'))
+  expect(rules()).toBeNull()
+})
+
+it('does not warm the default picker highlight, but warms keyboard highlight and explicit search, then clears on close', async () => {
+  emulatePrerender()
+  resize(false)
+  const container = renderSolid(() => (
+    <>
+      <PhoneButton />
+      <Picker />
+    </>
+  ))
+  await advance(100)
+  container.querySelector<HTMLButtonElement>('[aria-label="Open project picker"]')!.click()
+  await advance(200)
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Search projects"]')!
+  const rules = () => document.querySelector('script[type="speculationrules"]')
+  expect(rules()).toBeNull()
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  await advance(1)
+  expect(rules()?.textContent).toContain('http://localhost:4750/?conversation=')
+  input.setRangeText('eval')
+  input.dispatchEvent(
+    new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'eval' }),
+  )
+  await advance(1)
+  expect(rules()?.textContent).toContain('http://localhost:4748/?conversation=')
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await advance(1)
+  expect(rules()).toBeNull()
+  container.querySelector<HTMLButtonElement>('[aria-label="Open project picker"]')!.click()
+  await advance(100)
+  const reopened = document.querySelector<HTMLInputElement>('[aria-label="Search projects"]')!
+  reopened.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  await advance(1)
+  expect(rules()).not.toBeNull()
+  const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+  reopened.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }),
+  )
+  await advance(1)
+  expect(open).toHaveBeenCalledWith('http://localhost:4750/?conversation=', '_blank', 'noopener')
+  expect(rules()).toBeNull()
+  open.mockRestore()
 })

@@ -5,7 +5,7 @@ import { expectDistinctAgentNames } from '../../../../test/web/agent-names.ts'
 import { FakeSource, fakeSubscriptions } from '../../../../test/web/fake-source.ts'
 import { renderSolid } from '../../../../test/web/solid-dom-setup.ts'
 import { parseConversationId } from '../../../../lib/ids.shared.ts'
-import type { ModelsResponse, StreamedView } from '../../../../shared/protocol.ts'
+import type { ModelsResponse, StreamedView, SystemInfo } from '../../../../shared/protocol.ts'
 
 const harness = vi.hoisted(() => ({
   sources: [] as FakeSource[],
@@ -17,15 +17,17 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
   const { createUiState } = await import('../../../../web/src/sdk/ui-state.ts')
   const { createReads } = await import('../../../../web/src/sdk/reads.ts')
   const { createRegistry } = await import('../../../../web/src/sdk/registry.ts')
+  const { answerReadsWith } = await import('../../../../test/web/fake-source.ts')
+  const fetch = answerReadsWith(harness.fetch)
   const store = createStore({
     eventSource: (url) => {
       const stream = new FakeSource(url)
       harness.sources.push(stream)
       return stream
     },
-    fetch: harness.fetch,
+    fetch,
   })
-  const api = createApi(store, { fetch: harness.fetch })
+  const api = createApi(store, { fetch })
   return {
     store,
     api,
@@ -36,17 +38,20 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
 })
 
 import { actions, currentContext } from '../../../../web/src/sdk/actions.ts'
-import { store } from '../../../../web/src/sdk/client.ts'
-import { ConversationScope } from '../../../../web/src/sdk/solid.ts'
+import { registry, store } from '../../../../web/src/sdk/client.ts'
+import { ConversationScope, provide } from '../../../../web/src/sdk/solid.ts'
 import { writerNow } from '../../../../web/src/sdk/writer.ts'
+import { FamilyLabel } from '../../families.solid.tsx'
 import { LoginDialog } from '../../login.solid.tsx'
 import { ModelPicker } from '../../picker.solid.tsx'
 import { ModelControl, PickControl } from '../../toolbar.solid.tsx'
+import { RequestedSpeed } from '../../options.web.ts'
+import type { RequestedSpeedInput, Speed } from '../../options.web.ts'
 import { openLogin } from '../../state.web.ts'
 import models from '../../web.solid.tsx'
 
 const agent = createAgent()
-const server = fakeSubscriptions(harness.sources)
+const server = fakeSubscriptions(harness.sources, harness.fetch)
 const side = parseConversationId(17)
 const catalog: ModelsResponse = {
   providers: [
@@ -140,7 +145,7 @@ async function act(label: string, action: string, ...args: unknown[]) {
 const writes = () =>
   harness.fetch.mock.calls.flatMap(([url, init]) => {
     const path = url as string
-    if (!/\/(configure|setFamily|login|answer|cancel)$/.test(path)) return []
+    if (!/\/(configure|login|answer|cancel)$/.test(path)) return []
     return [
       {
         path,
@@ -149,6 +154,88 @@ const writes = () =>
       },
     ]
   })
+
+it('shares the root family read and refreshes it on settings and agent revisions', async () => {
+  const respond = harness.fetch.getMockImplementation()!
+  let model = 'atlas'
+  harness.fetch.mockImplementation((url, init) =>
+    (url as string).endsWith('/families')
+      ? Promise.resolve(
+          Response.json({
+            result: { families: [{ name: 'Review', model: `faux/${model}`, color: 'violet' }] },
+          }),
+        )
+      : respond(url, init),
+  )
+  const page = renderSolid(() => (
+    <>
+      <FamilyLabel family="Review" />
+      <ConversationScope value={side}>
+        <FamilyLabel family="Review" />
+      </ConversationScope>
+    </>
+  ))
+  await sync()
+  expect(
+    server.reads
+      .filter((read) => !read.closed && read.read.action === 'families')
+      .map((read) => read.read.conversation),
+  ).toEqual([1])
+  expect(page.textContent).toBe('Review (atlas)Review (atlas)')
+  const publish = (settings: number, agents: number) =>
+    harness.sources[0].send('system', {
+      process: { pid: 1, generation: 1 },
+      configuration: { settings, agents, models: 0 },
+    } as SystemInfo)
+  model = 'orion'
+  publish(1, 0)
+  await sync()
+  expect(page.textContent).toBe('Review (orion)Review (orion)')
+  model = 'atlas'
+  publish(1, 1)
+  await sync()
+  expect(page.textContent).toBe('Review (atlas)Review (atlas)')
+})
+
+it('shows the conversation’s model id, thinking including off, and the speed its provider reports', async () => {
+  const page = renderSolid(() => <ModelControl />)
+  await mounted()
+  const chip = () => page.querySelector('[aria-label="Model and thinking"]')!
+  expect(chip().textContent).toBe('atlas·off·Standard')
+
+  const asked: RequestedSpeedInput[] = []
+  const [speed, setSpeed] = createSignal<Speed>('fast')
+  await registry.setLoaders({
+    'extensions/fast/web.solid.tsx': async () => ({
+      default: {
+        provides: [
+          provide(RequestedSpeed, (input) => () => {
+            asked.push(input())
+            return speed()
+          }),
+        ],
+      },
+    }),
+  })
+  try {
+    server.of(1)!.send('view', view(1, 'orion', 'high'))
+    server.of(1)!.send('doc', { kind: 'models.family', value: { name: 'Review' } })
+    await sync()
+    expect(chip().textContent).toBe('orion·high·Fast')
+    expect(chip().getAttribute('title')).toBe(
+      'Review family · faux/orion · thinking high · requested speed Fast',
+    )
+    expect(asked.at(-1)).toEqual({ model: 'faux/orion', family: 'Review' })
+    setSpeed('unknown')
+    flush()
+    expect(chip().textContent).toBe('orion·high·Unknown')
+    setSpeed('ultra-fast')
+    flush()
+    expect(chip().textContent).toBe('orion·high·Ultra-fast')
+  } finally {
+    await registry.setLoaders({})
+  }
+})
 
 it('keeps the picked effort pending across closing the popover, then shows its failure', async () => {
   const pending = Promise.withResolvers<Response>()
@@ -208,18 +295,12 @@ it('lets an agent pick a model and a family by name, recording both writes as th
       source: 'agent',
     },
     {
-      path: '/api/extensions/models/actions/setFamily',
-      body: { args: { family: null }, conversationId: 1 },
-      source: 'agent',
-    },
-    {
       path: '/api/conversations/1/configure',
-      body: { model: { provider: 'faux', modelId: 'atlas' }, thinkingLevel: 'high' },
-      source: 'agent',
-    },
-    {
-      path: '/api/extensions/models/actions/setFamily',
-      body: { args: { family: 'Review' }, conversationId: 1 },
+      body: {
+        model: { provider: 'faux', modelId: 'atlas' },
+        thinkingLevel: 'high',
+        family: 'Review',
+      },
       source: 'agent',
     },
   ])
@@ -234,7 +315,9 @@ it('names a model its provider no longer lists and switches to its family’s mo
   server.of(1)!.send('doc', { kind: 'models.family', value: { name: 'Review' } })
   await sync()
   const trigger = page.querySelector('[aria-label="Model and thinking"]')!
-  expect(trigger.getAttribute('title')).toBe('renamed-away')
+  expect(trigger.getAttribute('title')).toBe(
+    'No family · faux/renamed-away · thinking high · requested speed Standard',
+  )
   expect(await act('Model and thinking', 'setOpen', true)).toMatchObject({ ok: true })
   expect(
     page.querySelector('[aria-label="Review family"]')?.getAttribute('aria-current'),
@@ -245,12 +328,11 @@ it('names a model its provider no longer lists and switches to its family’s mo
   expect(writes()).toEqual([
     {
       path: '/api/conversations/1/configure',
-      body: { model: { provider: 'faux', modelId: 'atlas' }, thinkingLevel: 'high' },
-      source: 'agent',
-    },
-    {
-      path: '/api/extensions/models/actions/setFamily',
-      body: { args: { family: 'Review' }, conversationId: 1 },
+      body: {
+        model: { provider: 'faux', modelId: 'atlas' },
+        thinkingLevel: 'high',
+        family: 'Review',
+      },
       source: 'agent',
     },
   ])
@@ -273,7 +355,9 @@ it('targets the side chat from thinking controls and the picker, including after
     await sync()
     server.of(side)!.send('doc', { kind: 'models.family', value: null })
     await sync()
-    expect(container.querySelector('[aria-label="Model and thinking"]')?.textContent).toBe('orion')
+    expect(container.querySelector('[aria-label="Model and thinking"]')?.textContent).toBe(
+      'orion·low·Standard',
+    )
     expect(await act('Model and thinking', 'setOpen', true)).toMatchObject({ ok: true })
     await expectDistinctAgentNames(agent)
     expect(await act('Thinking level', 'setValue', 'high')).toMatchObject({ ok: true })
@@ -313,11 +397,6 @@ it('targets the side chat from thinking controls and the picker, including after
       {
         path: '/api/conversations/17/configure',
         body: { model: { provider: 'faux', modelId: 'atlas' } },
-        source: 'agent',
-      },
-      {
-        path: '/api/extensions/models/actions/setFamily',
-        body: { args: { family: null }, conversationId: 17 },
         source: 'agent',
       },
     ])

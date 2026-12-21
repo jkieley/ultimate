@@ -122,12 +122,17 @@ For each submission it:
    running clone with a lockfile that differs from the installed one, it runs `pnpm install --frozen-lockfile` there
    (`lib/packages.ts`, under the clone-wide update lock), so a restart boots the landed packages whether or not the
    `update` extension is on; a failed install lands anyway and its card names the fix.
-6. Records the outcome and reports to the submitter: commits, whether it pushed, and "Restarts the host"
-   when the landing touches `server/`, `shared/`, `patches/` or `pnpm-lock.yaml` of the running clone
-   (`needsRestart`, `lib/layers.ts`) and neither failed its package install nor runs in a preview instance. A
-   `restart-landed` reactor on `workspaces.landed` triggers the core swap automatically whenever the host clone has no
-   install owed and its core changed or packages were installed since boot (whether or not `update` is enabled;
-   previews skip it). Every write carries the request id `lander:<submission>`, so a replay writes once.
+6. Records the outcome and reports to the submitter: commits, whether it pushed, and whether a restart is scheduled.
+   After the checks, fast-forward, configured push and package install succeed, a receipt in the exact checkout's Git
+   directory records the accepted HEAD and installed packages. Normal supervised hosts running from that checkout,
+   including other projects, read the receipt and use the checked core swap if they are stale. There is no message to
+   other machines or worktrees. The receipt survives a missed filesystem event; hosts also read it on open and retry
+   when blocked. A planned swap hands live background commands to the new core, and previews stop and are remembered
+   as stopped; neither blocks the swap. A dirty checkout, an unaccepted HEAD, an incomplete install, an active check
+   or landing, a drain timeout, a paused host or a stale git lock defers it; a dirty checkout, owed install, git lock
+   or pause shows one actionable notice rather than waiting silently. A failed swap leaves a notice rather than
+   retrying the same build. With Update enabled, Pause also defers the swap. Every report write carries the request
+   id `lander:<submission>`, so a replay writes once.
    - A failure wakes the submitter (`workspaces.lander-report`), which fixes the cause and submits again.
    - A landing ends the branch's work. The report is a note in the submitter. A later commit concludes the branch
      unless work remains: a running background command, or messages' `working` (a run, queued input, a busy subagent,

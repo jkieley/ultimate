@@ -1,10 +1,11 @@
 import { defineExtension, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
 import { implementAction } from '../../lib/actions.ts'
+import { readSettings, updateSettings, userSettingsPath } from '../../lib/settings.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { ConversationsApi } from '../conversations/api.ts'
 import { createNarrator, NARRATOR_SYSTEM } from './narrator.ts'
-import { NarrateAction } from './refs.ts'
-import type { NarrateRequest, NarrateStep } from './refs.ts'
+import { NarrateAction, PreferencesAction, SetPreferenceAction } from './refs.ts'
+import type { NarrateRequest, NarrateStep, TranscriptPreferences } from './refs.ts'
 
 export const traceSealed = true
 
@@ -83,7 +84,31 @@ export default function compactTranscript(host: ExtensionHost) {
   return defineExtension({ name: 'compact-transcript' })
 }
 
+function preferences(value: unknown): TranscriptPreferences {
+  return {
+    enabled: !record(value) || value.enabled !== false,
+    narrator: !record(value) || value.narrator !== false,
+  }
+}
+
 export const actions = {
+  preferences: implementAction(PreferencesAction, async (_args, { host }) =>
+    preferences((await readSettings(userSettingsPath(host.userHome))).compactTranscript),
+  ),
+  setPreference: implementAction(SetPreferenceAction, async (args, { host }) => {
+    if (
+      !record(args) ||
+      (args.key !== 'enabled' && args.key !== 'narrator') ||
+      (typeof args.value !== 'boolean' && args.value !== 'toggle')
+    )
+      throw new Error('Choose a transcript preference and set it on or off')
+    const { key, value } = args
+    await updateSettings(userSettingsPath(host.userHome), (settings) => {
+      const before = preferences(settings.compactTranscript)
+      settings.compactTranscript = { ...before, [key]: value === 'toggle' ? !before[key] : value }
+    })
+    return null
+  }),
   narrate: implementAction(NarrateAction, async (args, { conversationId, host, signal }) => {
     if (!request(args)) {
       throw new Error(

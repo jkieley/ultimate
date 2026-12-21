@@ -259,7 +259,7 @@ export function Sidebar() {
 
 const tab = 'flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 whitespace-nowrap'
 const tabButton =
-  'font-mono text-[0.7188rem] font-normal text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset'
+  'relative font-mono text-[0.7188rem] font-normal text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset data-selected:after:absolute data-selected:after:inset-x-2 data-selected:after:bottom-0 data-selected:after:h-0.5 data-selected:after:rounded-full data-selected:after:bg-project'
 const GAP = 2
 
 type Fit = { compact: boolean; overflow: ReadonlySet<string> }

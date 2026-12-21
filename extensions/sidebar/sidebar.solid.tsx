@@ -52,7 +52,7 @@ import { LanderState } from './lander.solid.tsx'
 import { UnderRow, UnderUltimate } from './points.web.ts'
 import { Project } from './project.solid.tsx'
 import { InFlight, inFlight, StandingFlights } from './root.solid.tsx'
-import { ChildRow, Row, RowMenu } from './rows.solid.tsx'
+import { ChildRow, Row, RowMenu, selectedRow } from './rows.solid.tsx'
 import {
   shell,
   SidebarData,
@@ -604,7 +604,7 @@ function StandingRow(props: { id?: ConversationId }) {
     <div
       class={cn(
         'group relative mx-2 flex h-12 items-center rounded-md transition-colors',
-        shown() ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/50',
+        shown() ? selectedRow : 'hover:bg-sidebar-accent/50',
       )}
       data-conversation={props.id}
       data-selected={shown() ? 'true' : undefined}

@@ -6,12 +6,15 @@ import { BackgroundEndedEntry } from './refs.ts'
 export const BackgroundEnded = renderEntry(BackgroundEndedEntry, (props) => {
   const data = () => props.entry.data
   const ok = () => data().exitCode === 0
+  const unknown = () => data().exitCode === null && !data().signal
   const exit = () =>
     data().signal === 'restart'
       ? 'stopped by a restart'
       : data().signal
         ? data().signal
-        : `exit ${data().exitCode}`
+        : data().exitCode === null
+          ? 'exit status unknown'
+          : `exit ${data().exitCode}`
   const firstLine = () => data().command.split('\n')[0]
   return (
     <Tool data-background-ended={data().pgid}>
@@ -20,11 +23,11 @@ export const BackgroundEnded = renderEntry(BackgroundEndedEntry, (props) => {
         meta={
           <>
             <span>ended</span>
-            <span class={ok() ? undefined : 'text-error'}>{exit()}</span>
+            <span class={ok() || unknown() ? undefined : 'text-error'}>{exit()}</span>
           </>
         }
         name="&"
-        state={ok() ? 'done' : 'error'}
+        state={ok() || unknown() ? 'done' : 'error'}
         title={
           <span class="text-foreground/90" title={firstLine()}>
             {firstLine()}

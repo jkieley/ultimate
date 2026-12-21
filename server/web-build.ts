@@ -50,6 +50,42 @@ try {
       chunkSizeWarningLimit: Number.POSITIVE_INFINITY,
     },
   })) as Rolldown.RolldownOutput
+  const startup = output.output.find(
+    (item) =>
+      item.type === 'chunk' &&
+      item.facadeModuleId === join(request.ultimateRoot, 'web/src/start.solid.tsx'),
+  )
+  if (startup) {
+    const chunks = new Map(
+      output.output.flatMap((item) => (item.type === 'chunk' ? [[item.fileName, item]] : [])),
+    )
+    const preloads = new Set<string>()
+    function preload(name: string) {
+      const chunk = chunks.get(name)
+      if (!chunk || preloads.has(name)) return
+      preloads.add(name)
+      for (const imported of chunk.imports) preload(imported)
+    }
+    preload(startup.fileName)
+    const link = (name: string, marker = '') =>
+      `<link rel="modulepreload" crossorigin href="/${name}"${marker}>`
+    const links = [...preloads].map((name) =>
+      link(name, name === startup.fileName ? ' data-ultimate-activation-gated' : ''),
+    )
+    const appPreloads = preloads.size
+    for (const chunk of chunks.values())
+      if (chunk.isDynamicEntry && chunk.facadeModuleId?.endsWith('/web.solid.tsx'))
+        preload(chunk.fileName)
+    const facets = [...preloads].slice(appPreloads).map((name) => link(name))
+    const index = join(request.outDir, 'index.html')
+    await writeFile(
+      index,
+      (await readFile(index, 'utf8')).replace(
+        '</head>',
+        `${links.join('\n')}\n<template id="prerender-preloads">${facets.join('')}</template>\n</head>`,
+      ),
+    )
+  }
   for (const item of output.output)
     if (/\.(js|css|svg|wasm)$/.test(item.fileName) && item.fileName.startsWith('assets/')) {
       const file = join(request.outDir, item.fileName)

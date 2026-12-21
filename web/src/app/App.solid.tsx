@@ -163,6 +163,9 @@ export function App() {
       if (choice && surface) writingAs('app', () => uiState.set(shellKeys.shownSurface, surface))
     },
   )
+  createEffect(ready, (on) => {
+    if (on) document.getElementById('startup')?.remove()
+  })
   createEffect(ready, (on) => (on ? installShortcuts() : undefined))
   createEffect(ready, (on) => (on ? installModifierHint() : undefined))
 

@@ -8,12 +8,12 @@ export type SkillScope = 'clone' | 'user' | 'project'
 
 export type ScopedSkill = Skill & { scope: SkillScope; overrides: string[] }
 
-export function projectSkills(
+export function skillRoots(
   host: { ultimateRoot: string; projectRoot: string; userHome: string },
   cwd = host.projectRoot,
-) {
-  const trusted = useProjectSetup(host.projectRoot, host.userHome)
-  const layersInOverrideOrder: [string, SkillScope][] = [
+  trusted = useProjectSetup(host.projectRoot, host.userHome),
+): [string, SkillScope][] {
+  return [
     [join(host.ultimateRoot, 'skills'), 'clone'],
     [join(cwd, '.pi/skills'), 'project'],
     [join(host.userHome, '.ultimate/skills'), 'user'],
@@ -24,10 +24,13 @@ export function projectSkills(
         ] as [string, SkillScope][])
       : []),
   ]
+}
+
+export function projectSkills(host: Parameters<typeof skillRoots>[0], cwd = host.projectRoot) {
   const agentDir = join(host.userHome, '.ultimate')
   const winnersInScopeOrder = new Map<string, ScopedSkill>()
   const diagnostics = []
-  for (const [path, scope] of layersInOverrideOrder.filter(([folder]) => existsSync(folder))) {
+  for (const [path, scope] of skillRoots(host, cwd).filter(([folder]) => existsSync(folder))) {
     const loaded = loadSkills({ cwd, agentDir, skillPaths: [path], includeDefaults: false })
     diagnostics.push(...loaded.diagnostics)
     for (const skill of loaded.skills) {

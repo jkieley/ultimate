@@ -41,6 +41,7 @@ export {
   uncoveredComposer,
   useAgent,
   useCommands,
+  useCommandsContribution,
   useConnection,
   useConversation,
   useConversationId,

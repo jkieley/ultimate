@@ -394,7 +394,7 @@ export async function createWeb(options: {
       stale = true
       if (options.pages() > 0 || building) await buildUntilFreshSerially()
     },
-    async handle(request: IncomingMessage, response: ServerResponse) {
+    async handle(request: IncomingMessage, response: ServerResponse, prerender = false) {
       if (!manifest && !building) stale = true
       if (!manifest || !servableWhileStale) await buildUntilFreshSerially()
       else if (stale)
@@ -467,6 +467,7 @@ export async function createWeb(options: {
           '<head>',
           `<head><meta name="ultimate-web" content="${bundleForEntireRequest.id}">`,
         )
+        const activationGated = html.includes('data-ultimate-activation-gated')
         if (name)
           html = html.replace(
             /(<meta name="apple-mobile-web-app-title" content=")[^"]*"/,
@@ -482,6 +483,9 @@ export async function createWeb(options: {
         response.writeHead(200, {
           'Content-Type': types['.html'],
           'Cache-Control': 'no-cache',
+          ...(prerender && activationGated
+            ? { 'Supports-Loading-Mode': 'credentialed-prerender' }
+            : {}),
         })
         response.end(html)
         return

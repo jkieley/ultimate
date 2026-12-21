@@ -1,5 +1,5 @@
 /** Model family readers and editors, and model catalog controls for Solid surfaces. */
-export { FamilyLabel, refreshFamilies, usePicks } from './families.solid.tsx'
+export { FamilyLabel, usePicks } from './families.solid.tsx'
 export { AddFamily, FamilyPopover, moveFeature } from './family-editor.solid.tsx'
 export { modelIdOf, runsOn } from './family-state.web.ts'
 export { ModelRow } from './model-row.solid.tsx'
@@ -8,7 +8,13 @@ export { ModelSelect } from './model-select.solid.tsx'
 export { FastMode } from './options.web.ts'
 /** `setFamilyFast` edits a family draft; without it the switch edits the whole model. */
 export type { FastModeProps } from './options.web.ts'
-export { FamilyDot, useFamilies } from './readers.solid.tsx'
+/**
+ * The speed the shown conversation's next request asks for, for the composer chip: `model` is `provider/id`, `family`
+ * the family it recorded. `unknown` while loading or failed; without a provider the chip reads Standard.
+ */
+export { RequestedSpeed } from './options.web.ts'
+export type { RequestedSpeedInput, Speed } from './options.web.ts'
+export { FamilyDot, useFamilies, useFamilyRead } from './readers.solid.tsx'
 /** The family the shown conversation runs on, undefined when its model is no family's (a pick by id). */
 export { useConversationFamily } from './readers.solid.tsx'
 /** The composer's model and thinking chip over a pick kept outside any conversation (`ModelPick`). */

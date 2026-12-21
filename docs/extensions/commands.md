@@ -20,9 +20,37 @@ through `useCommands()`; a message-action component can pass its entry's id to a
 `getConversation(context.conversationId)` and `getState()`, not hooks, and act on `context.conversationId`.
 
 Plain keys and Shift+letter never fire while the user types; chords with `mod`, `alt`, or `ctrl` do. A plain key that
-must work in the composer too sets `whileTyping: true`, as Escape (`agent.stop`) and Shift+Tab
-(`model.thinking.cycle`) do; it fires while the user types in the composer, not in other inputs, and still leaves the
-key to an open dialog, which closes or moves focus with it.
+must work in a conversation composer too sets `whileTyping: true`, as Escape (`agent.stop`) and Shift+Tab
+(`model.thinking.cycle`) do. Set `outsideInputs: true` to leave even modified chords alone when focus is in an editable
+field or popup. Combine the two to reserve a chord in composer textareas without taking it from other fields:
+project jumps take Option+1 from the composer on macOS, but it still types `¡` elsewhere. These flags affect the
+shortcut only, not running the command from the palette. Popup and dialog focus still block these shortcuts, and
+fields that record their own keys get first pick.
+
+## Commands from a component
+
+When a command's existence or title depends on live UI state, contribute the current list from a mounted extension
+component. For example, if `slots()` reads the currently reachable destinations:
+
+```tsx
+import { useCommandsContribution } from '@/sdk/solid'
+
+// Inside a component rendered in the navigation extension's scope:
+useCommandsContribution(() =>
+  slots().map((slot, index) => ({
+    id: `navigation.jump.${index + 1}`,
+    title: `Jump to ${slot.title}`,
+    keys: `alt+${index + 1}`,
+    outsideInputs: true,
+    run: () => slot.jump(),
+  })),
+)
+```
+
+The component's scope supplies the owning extension and default palette group. Use globally qualified ids, just as
+with facet commands: the hook does not add a prefix. Returning a new list updates the palette, Settings and key
+bindings; return `[]` when none should exist. All commands from the component leave when it unmounts. Unlike `when`,
+omitting a command removes its row from Settings, without deleting the user's saved shortcut.
 
 ## Who gets a key
 
@@ -37,7 +65,8 @@ of these that wants it:
 3. The newest matching shortcut whose `when` holds, registered with `useShortcut(keys, run, options)` in a component
    or `registerShortcut` (both `@/sdk/solid`; ui-sdk parts that register their own, such as a toast region's F6, join the same list), over a command's (an answer's undo window over Escape's stop). A modal
    dialog pauses page shortcuts, except one whose `layer` is in it. Keys match what a key types, not where it sits,
-   so `mod+k` is the key labelled K on any layout; `chordOf(event)` spells a press that way, `sameKeys` compares two.
+   so `mod+k` is the key labelled K on any layout. Alt+digit also matches the physical digit when Alt produces a
+   symbol. `chordOf(event)` spells a press, and `sameKeys` compares two shortcuts.
 
 So Escape cancels a recording before it stops the run. Never listen for `keydown` on `window` or `document` to take a
 key: register it, and `shortcuts.list()` names it in the System surface's Shortcuts tab. One key stays outside the
@@ -51,7 +80,8 @@ command's current `keys` and the `defaultKeys` its contribution declares; show `
 work now.
 
 Command ids are global and resolve like surface ids: a later facet in discovery order wins an id, in the place of the
-command it replaces. The shell itself has only the palette (`ultimate.palette`), the panel and sidebar toggles
-(`ultimate.panel`, `ultimate.sidebar`), and a `ultimate.surface.<id>` switch per surface; the conversation commands
+command it replaces. Within a facet, mounted contributions follow static commands. The shell itself has only the
+palette (`ultimate.palette`), the panel and sidebar toggles (`ultimate.panel`, `ultimate.sidebar`), and a
+`ultimate.surface.<id>` switch per surface; the conversation commands
 (stop, compact, focus the composer, show the main conversation) come from `agent`, the theme toggle from `theme`. To
 replace one, declare its id; to drop it, replace or delete its extension.

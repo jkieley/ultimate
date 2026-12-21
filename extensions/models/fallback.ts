@@ -3,7 +3,8 @@ import { AgentDoc } from '@earendil-works/pi-durable'
 import type { ConversationId, EntryDraft, Tx } from '@earendil-works/pi-durable'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { configuredModel, familyDefault, hasLogin } from '../../lib/agents.ts'
-import { Family, Pin } from './api.ts'
+import { Family } from '../../shared/model-family.ts'
+import { Pin } from './api.ts'
 import type { Fallback } from './refs.ts'
 import { FallbackEntry } from './entries.shared.ts'
 
@@ -113,8 +114,13 @@ export async function fallback(
   if (eligibleReplacement) {
     const to = eligibleReplacement[0]!
     agent.model = { provider: to.provider, modelId: to.modelId }
-    const familyClearedByModelFallback = await tx.doc(Family, conversationId)
-    familyClearedByModelFallback.name = null
+    const conversation = await tx.conversation(conversationId)
+    if (conversation?.owner || conversation?.parent) {
+      const selection = await tx.doc(Family, conversationId)
+      selection.name = null
+      delete selection.picked
+      delete selection.thinking
+    }
     const model = runtime.getModel(to.provider, to.modelId)
     if (model && agent.thinkingLevel)
       agent.thinkingLevel = clampThinkingLevel(model, agent.thinkingLevel)

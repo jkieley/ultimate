@@ -196,12 +196,12 @@ it('follows a hand edit of the settings file on an open page, and warns about sh
   onTestFinished(() => store.stop())
   const source = (client as unknown as { sources: FakeSource[] }).sources.at(-1)!
   source.open()
-  const system = (loadedAt: string) =>
+  const system = (settings: number) =>
     ({
       process: { pid: 7, generation: 1, booted: 0 },
-      extensions: [{ name: 'shortcuts', enabled: true, server: { loadedAt } }],
+      configuration: { settings, agents: 0, models: 0 },
     }) as unknown as SystemInfo
-  source.send('system', system('first'))
+  source.send('system', system(1))
   let keysOf: (id: string) => string | undefined = () => undefined
   function Probe() {
     const commands = useCommands()
@@ -223,7 +223,7 @@ it('follows a hand edit of the settings file on an open page, and warns about sh
     'ultimate.sidebar': 'mod+k',
     'ultimate.panel': 'mod+w',
   }
-  source.send('system', system('second'))
+  source.send('system', system(2))
   await settle()
   await reads.settledInUse()
   flush()

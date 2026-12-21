@@ -72,6 +72,22 @@ export async function admit(
   return false
 }
 
+export function credentialedPrerender(
+  request: Pick<IncomingMessage, 'headers' | 'method' | 'url'>,
+  port: string,
+) {
+  const { headers } = request
+  return (
+    request.method === 'GET' &&
+    request.url === '/?conversation=' &&
+    headers['sec-fetch-mode'] === 'navigate' &&
+    headers['sec-fetch-dest'] === 'document' &&
+    !proxied(headers) &&
+    loopbackAuthority(headers.host, port) &&
+    (!headers.origin || loopbackOrigin(headers.origin, port))
+  )
+}
+
 const tailscaleCgnatAndUlaRanges = new BlockList()
 tailscaleCgnatAndUlaRanges.addSubnet('100.64.0.0', 10, 'ipv4')
 tailscaleCgnatAndUlaRanges.addSubnet('fd7a:115c:a1e0::', 48, 'ipv6')

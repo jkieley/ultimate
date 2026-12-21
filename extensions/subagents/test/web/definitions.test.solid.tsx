@@ -46,12 +46,25 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
 
 const families: FamiliesView = {
   families: [
-    { name: 'default', color: 'sky', builtin: true, follows: 'faux/atlas' },
-    { name: 'default-local', color: 'violet', builtin: false },
+    {
+      name: 'default',
+      color: 'sky',
+      builtin: true,
+      follows: 'faux/atlas',
+      global: { color: 'sky' },
+      overrides: [],
+    },
+    {
+      name: 'default-local',
+      color: 'violet',
+      builtin: false,
+      global: { color: 'violet' },
+      overrides: [],
+    },
   ],
   users: [],
   assign: {},
-  from: 'builtin',
+  pi: { model: 'faux/atlas' },
   errors: [],
 }
 const discovery: Discovery = {
@@ -167,7 +180,7 @@ it('creates a definition through the agent controls, including the chosen model'
     {
       args: {
         name: 'reviewer',
-        scope: 'project',
+        scope: 'user',
         create: true,
         frontmatter: { description: 'Review work', model: 'faux/orion', resident: false },
         instructions: '# review',
@@ -188,12 +201,9 @@ it('edits a family through its popover, saving the chosen model as the agent', a
   expect(writes('saveFamilies')).toEqual([
     {
       args: {
-        families: {
-          default: { model: 'faux/orion', color: 'sky' },
-          'default-local': { color: 'violet' },
-        },
-        assign: {},
-        unpin: [],
+        family: 'default',
+        before: { color: 'sky' },
+        after: { model: 'faux/orion', color: 'sky' },
       },
       source: 'agent',
     },

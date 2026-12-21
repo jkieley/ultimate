@@ -390,6 +390,7 @@ async function latestEntry(tx: Tx, id: ConversationId) {
 }
 
 export const reloadOnSettings = true
+export const reloadOnAgents = true
 
 function discoveryError(name: string, errors: AgentDiscovery['errors']) {
   return new Error(
