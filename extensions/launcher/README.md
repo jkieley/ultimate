@@ -2,18 +2,24 @@ Launch, wake, stop, and restart Ultimate instances on this machine or a configur
 
 ## Actions
 
-| Action    | Arguments and result                                                                                                                                                                                                  |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config`  | No arguments; returns the projects directory, driver name, remote opt-in, and machine choices.                                                                                                                        |
-| `stopped` | No arguments; lists known projects whose directory still exists and whose instance is stopped, newest first.                                                                                                          |
-| `start`   | `{ mode: 'existing', path }`, `{ mode: 'new', name }`, or `{ mode: 'clone', url, name? }`; returns the ready instance's name, canonical root, and URL. An instance that is already up returns `alreadyRunning: true`. |
-| `wake`    | `{ root }`; starts a known project without changing its trust decision.                                                                                                                                               |
-| `stop`    | `{ root }` or `{ url }`; add `self: true` to stop the responding instance.                                                                                                                                            |
-| `restart` | `{ root }` or `{ url }`; swaps the core by default. `hard: true` replaces the supervisor. Hard-restarting the responding instance requires a driver with `restart`.                                                   |
+| Action    | Arguments and result                                                                                                                                                                                                                   |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config`  | No arguments; returns the projects directory, driver name, remote opt-in, and machine choices.                                                                                                                                         |
+| `stopped` | No arguments; lists known projects whose directory still exists and whose instance is stopped, newest first.                                                                                                                           |
+| `start`   | `{ mode: 'existing', path }`, `{ mode: 'new', name }`, or `{ mode: 'clone', url, name? }`; returns the ready instance's name, canonical root, and URL. An instance that is already up returns `alreadyRunning: true`.                  |
+| `wake`    | `{ root }`; starts a known project without changing its trust decision.                                                                                                                                                                |
+| `stop`    | `{ root }` or `{ url }`; add `self: true` to stop the responding instance.                                                                                                                                                             |
+| `restart` | `{ root }` or `{ url }`; swaps the core by default. `hard: true` replaces the supervisor on its current port, with a fresh environment from the login shell. Hard-restarting the responding instance requires a driver with `restart`. |
 
 `start` accepts `preTrust` (defaults to true for an existing or new directory, false for a clone) and `prompt` to send to `@ultimate` after readiness. A prompt failure leaves the instance running and returns `promptSent: false` and `promptError`. Clone accepts only HTTPS, SSH, or `git@host:path` URLs. It creates a new folder, using the repository name unless you provide one, and removes that folder if `git clone` or `git init` fails.
 
 The four lifecycle actions accept `machine` from `config`; Launcher forwards to an instance in that machine's user-configured `remotes`. When the destination publishes a Tailscale port, `start` and `wake` return the remote HTTPS URL; without one, their loopback URL is not usable from another machine.
+
+## Restart all
+
+⌘K **Restart all Ultimate hosts…** hard-restarts every running local instance after one confirmation: the others one at a time, then the one the page is on, so the first failure stops the rest while this window still works. Running steps are interrupted and conversations resume; background commands stop and don't restart.
+
+A hard restart takes its environment from a new login shell, so a variable removed from the shell files is gone and one set by hand in the launching terminal is lost. The old `PATH` entries stay behind the new ones, and `ULTIMATE_*` settings are kept. If the shell can't be read, nothing stops. Errors land in the instance home's `restart.err`.
 
 ## User settings
 
@@ -51,4 +57,4 @@ export default function managedInstances(host: ExtensionHost) {
 }
 ```
 
-Import the token from `extensions/launcher/api.ts` in the Ultimate installation. `start` receives `projectRoot`, `home`, `ultimateRoot`, and optional `port` and `env`. Start an Ultimate supervisor using that state directory; Launcher discovers its loopback port from `ultimate.lock` and waits for the matching project's HTTP stream. `stop` receives `projectRoot`, `home`, and the discovered `pid` and `url` when available. `restart` is optional and receives both sets of options; it must leave the process manager able to finish the restart after the old supervisor exits. Without `restart`, Launcher stops then starts siblings. Disabling the custom provider restores the built-in driver.
+Import the token from `extensions/launcher/api.ts` in the Ultimate installation. `start` receives `projectRoot`, `home`, `ultimateRoot`, and optional `port` and `env`. Start an Ultimate supervisor using that state directory; Launcher discovers its loopback port from `ultimate.lock` and waits for the matching project's HTTP stream. `stop` receives `projectRoot`, `home`, and the discovered `pid` and `url` when available. `restart` is optional and receives both sets of options; it must leave the process manager able to finish the restart after the old supervisor exits; its `env` is the new process's whole environment. Without `restart`, Launcher stops then starts siblings. Disabling the custom provider restores the built-in driver.

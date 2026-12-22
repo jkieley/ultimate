@@ -30,7 +30,10 @@ export type InstanceStopOptions = {
   url?: string
 }
 
-/** Start options plus the discovered PID and URL of the instance to replace. */
+/**
+ * Start options plus the discovered PID and URL of the instance to replace. `port` is the one it listens on now, and
+ * `env` the whole environment for the new process, read from the user's login shell; never log its values.
+ */
 export type InstanceRestartOptions = InstanceStartOptions & Pick<InstanceStopOptions, 'pid' | 'url'>
 
 /** Manages Ultimate supervisors; Launcher verifies HTTP readiness independently. */

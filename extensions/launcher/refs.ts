@@ -57,7 +57,7 @@ export type StopArgs = {
 /** The targeted instance's name and whether the stop was accepted. */
 export type StopResult = { stopped: boolean; name: string }
 
-/** Swap a running project's core, or replace its supervisor with `hard`. */
+/** Swap a running project's core, or with `hard` replace its supervisor on the same port with a fresh login-shell environment. */
 export type RestartArgs = {
   root?: string
   url?: string
