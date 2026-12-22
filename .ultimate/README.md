@@ -8,7 +8,8 @@ This setup keeps `update` on, enables `showme`, and adds how the repository is l
 
 - `settings.json`: assigns previews to the `fast` family (leaving model choices personal), each worktree isolate installs its dependencies,
   and the lander runs `pnpm check`, then `pnpm test:affected` (the tests the landing reaches, whole suites when a
-  shared layer changed). Landings are local-only.
+  shared layer changed). The lander itself stays local; @ultimate then pushes `main` to the user's fork, branch
+  `customized` (`agents/ultimate.md`).
 - `agents/{ultimate,coordinator,worker,designer,reviewer}.md`: overlays that add this repository's rules and list only the
   skills each role needs in its system prompt. Any skill is still available through `/skill:<name>`.
 - `extensions/diff-scan/` + `review-rules.json`: advisory read-only `diff_scan` tool (`ClassifyApi`) that `agents/reviewer.md` runs over a review range to spotlight defensive ceremony, error/side-effect hygiene, speculative complexity, and implementation-restating tests.
