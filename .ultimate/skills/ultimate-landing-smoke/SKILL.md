@@ -17,8 +17,11 @@ read back (memory `verify-cross-project-status`): the sha, the errors, the model
    everything else reloads on its own. Check the generation went up; report a missing restart.
 3. **Health, after any restart:** the build generation went up and left no facet out, no extension has a load
    error, Claude Code is logged in with its models, and your own model in `pi.agent` is the one you expect.
-4. **Feature proof:** one read that shows the landed behaviour itself: the file on `main`, a document, an action's
-   result, the served bundle, a screenshot. Never the card's word alone.
+4. **Feature proof:** check the landed behaviour through the entry point and starting state named in the brief.
+   A file on `main` proves a text change; it does not prove runtime behaviour. For a fleet rollout, read the
+   affected running peers and show the behaviour there. For an installed app, verify the installed entry point.
+   If you can only simulate it or cannot reach it, label it **simulated only** or **not checked**, and leave an
+   owned Inbox to-do for a deferred smoke test.
 
 ## One snippet
 

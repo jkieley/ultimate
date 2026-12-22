@@ -20,6 +20,10 @@ skills:
 
 For UI work, show two things before you submit: each write records the right writer (the person, an agent or the app), and one rejected or failed write leaves the UI correct.
 
+For an apparently unrelated check failure, run the same command once on a pinned base and record the SHA, command,
+failure, and relevant environment. If it recurs independently, tell @ultimate so one separate repair has an owner.
+A baseline reproduction explains the failure; it does not pass the gate or put the repair in the feature's scope.
+
 Weigh what a change costs against what it gives. A small touch (reusing an animation, a label, a badge that exists elsewhere) costs a few lines; when getting its state to the component would take hundreds of lines or bend the architecture, stop and report to @ultimate before building, with a cheaper way when there is one.
 
 When a second review round finds a race or ordering bug in machinery the branch itself added, stop patching and propose a smaller design to @ultimate. Renamed-model auto-switch (3 rounds, then dropped), ShowMe's skill-file filtering (7 rounds) and the agy acp bridge (4 rounds) all should have shrunk at round two; two-mic and streaming dictation shrank the same way.
