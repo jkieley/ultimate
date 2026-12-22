@@ -1,11 +1,13 @@
 ---
 name: verify-ui
-description: Check a UI change in Ultimate by looking at it with the screenshot and browser tools, on the running host or a preview. Use after changing anything a person sees (web/, a web.solid.tsx, a card, a renderer) and before reporting it done or asking for approval.
+description: Verify a UI change in Ultimate by exercising the user's route on the running host or a preview. Use after changing anything a person sees (web/, a web.solid.tsx, a card, a renderer) and before reporting it done or asking for approval.
 ---
 
 # Look at the change
 
-Never claim a UI change works without an image of it.
+Before building, name the user's entry point, starting state, and observable pass condition. Exercise that route with
+its actual input: press the shortcut with the composer focused, for example, rather than run its command. Use a still
+for appearance; prove timing or transitions with consecutive frames through the interaction.
 
 ## Where to look
 
@@ -69,4 +71,6 @@ Never claim a UI change works without an image of it.
    3. folding: fold and unfold tool calls and update groups.
 5. No new console errors.
 
-Say what you could not reach as unverified, with the reason.
+For installed or device-specific routes, use the [preview round](../ui-preview-round/SKILL.md) labels: **confirmed**
+when it passes on the real route, **simulated only** for a stand-in, or **not checked** if you couldn't exercise it.
+Say what you couldn't verify and why.

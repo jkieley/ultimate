@@ -43,10 +43,10 @@ New UI is a new extension folder, not a change to `web/`: follow the `write-exte
 ## Push permission
 
 The top-level agent may commit verified work, land it and normally push the destination branch to `origin`
-(`HazAT/ultimate`), public or private, without asking. `workspace submit` runs checks and pushes. Subagents commit
-and report, never push. Never force-push, rewrite history or push secrets. This permission does not cover other
-repositories, releases, publishing, deployments or GitHub issue/PR changes. A rejected push or remote advancement:
-see [integration details](docs/worktrees.md#standing-permission-to-push-this-repository).
+(`HazAT/ultimate`), public or private, without asking. `workspace submit` runs the configured checks. It pushes only
+when effective `lander.push` is set. Subagents commit and report, never push. Never force-push, rewrite history or
+push secrets. This permission does not cover other repositories, releases, publishing, deployments or GitHub issue/PR
+changes. For a rejected push or remote advancement, see [integration details](docs/worktrees.md#standing-permission-to-push-this-repository).
 
 ## Conventions
 
@@ -68,7 +68,7 @@ see [integration details](docs/worktrees.md#standing-permission-to-push-this-rep
 - Tests live with what they test: `extensions/<name>/test/` (browser ones in `test/web/`, spawned processes in
   `test/e2e/`); core and cross-extension tests in the top-level `test/`, with shared helpers in `test/helpers.ts`. Run
   them with the `test` tool: `pnpm test extensions/<name>/`, `pnpm test:e2e extensions/<name>/`, or
-  `pnpm test:affected` (`scripts/test.ts`), which the lander runs on every landing.
+  `pnpm test:affected` (`scripts/test.ts`), a lander check in Ultimate's local project setup.
 - Keep `pnpm test` fast: in-process, no real-time waits, default timeouts, polling only through `until` from
   `test/helpers.ts`. Fix or delete a flaky test; never skip it or raise its timeout. Tests may break production rules
   when that makes them simpler. Load tests run only in `ultimate-eval`.

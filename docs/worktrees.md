@@ -16,6 +16,10 @@ git worktree add --detach /tmp/before <base-sha>
 git worktree remove --force /tmp/before
 ```
 
+For an apparently unrelated check failure, run this comparison once and record the base SHA, command, failure and
+relevant environment. A matching failure doesn't pass the gate. If the failure recurs independently, give the repair
+a separate owner.
+
 Never `git stash`: stashes are shared by every worktree of the clone, and a `stash pop` once applied another branch's
 stash.
 
@@ -27,9 +31,10 @@ where the project's `isolates.worktree.path` says, made by its `add` and `remove
 `workspace status` shows its tip and the original checkout's tip.
 Read worker reports and diffs; rerun checks only for missing or thin evidence, reported failures, changes crossing
 workers, `server/` or `shared/` changes, or surprises in the diff, then land and call `workspace submit`.
-The lander is the final gate and the only way to main: code, no model. It runs every configured check (here
-`pnpm check`, then `pnpm test:affected`) on the merged result, then
-fast-forwards the branch and pushes to `lander.push` (here `origin`), so keep working while it runs.
+The lander is the final gate and the only way to main: code, no model. It runs the effective `lander.checks` on the
+merged result, then fast-forwards the local target. Ultimate's [local project setup](settings.md) supplies `pnpm check`,
+then `pnpm test:affected`. The lander contacts a remote to integrate changes and push only when effective `lander.push`
+names one; otherwise the landing stays local. Keep working while it runs.
 A conflict or a failed check comes back to the submitter as a waking report: fix it in the workspace (a
 flaky test at its cause, or delete it) and submit again. A landing is the end of the branch's work: its report is a
 note in the branch, the branch is concluded unless work is still under way (a subagent, queued input, a background
@@ -42,13 +47,12 @@ For `server/`, `shared/`, `patches/` or `pnpm-lock.yaml` changes, an authorized 
 
 The user authorizes the top-level agent to commit verified changes, land them, and push the destination branch
 (normally `main`) to this repository's GitHub remote, `origin` (`HazAT/ultimate`), without asking again. This permission
-applies to this repository whether public or private, not to other repositories. `workspace submit` covers this: the
-lander pushes after its checks because `lander.push` is set. Subagents commit and report; only the top-level agent
-submits.
+applies to this repository whether public or private, not to other repositories, and does not set `lander.push`.
+Subagents commit and report; only the top-level agent submits.
 
-Use normal, non-force pushes only. Remote advancement or a non-fast-forward rejection is normal: fetch, inspect the
-incoming log and diff, and merge non-destructively in an isolated workspace, preserving both histories. Rerun checks,
-then land and push normally without asking again. Stop and report ambiguous conflicts,
+When pushing is configured, use normal, non-force pushes only. Remote advancement or a non-fast-forward rejection is
+normal: fetch, inspect the incoming log and diff, and merge non-destructively in an isolated workspace, preserving both
+histories. Rerun checks, then land and push normally without asking again. Stop and report ambiguous conflicts,
 failing checks, security concerns, or a situation requiring a force push or history rewrite—not ordinary remote
 advancement. Do not push secrets or unrelated unverified work.
 This standing permission does not authorize releases, publishing, deployments, or GitHub issue/PR changes.
