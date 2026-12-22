@@ -86,6 +86,7 @@ import { Picker, pickerDialog } from '../../../projects/picker.solid.tsx'
 import { useDialog } from '../../../../web/src/sdk/hooks.ts'
 import launcherWeb from '../../web.solid.tsx'
 import { LaunchDialog } from '../../modal.solid.tsx'
+import { RestartAllDialog, restartAllDialog } from '../../restart-all.solid.tsx'
 
 let approved = false
 const agent = createAgent({ allow: (step) => !step.confirm || approved })
@@ -336,4 +337,63 @@ it('lists stopped projects and New project in the picker, and keeps a failed wak
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
     'supervisor did not start',
   )
+})
+
+it('restarts every local host, this one last, once a person approves, and leaves the rest alone after a failure', async () => {
+  harness.projects = [
+    ...harness.projects,
+    { name: 'my-app', url: 'http://127.0.0.1:4750', current: false, busy: 2 },
+    { name: 'game', url: 'https://tower.example.ts.net:4748', current: false, machine: 'tower' },
+  ]
+  harness.fail.set('restart', 'my-app did not start')
+  const mount = async () => {
+    renderSolid(() => {
+      const [, show] = useDialog(restartAllDialog)
+      return (
+        <>
+          <button onClick={() => show(true)} type="button">
+            open restart
+          </button>
+          <RestartAllDialog />
+        </>
+      )
+    })
+    document.querySelector<HTMLButtonElement>('button')!.click()
+    await advance(100)
+  }
+  await mount()
+  const rows = () =>
+    [...document.querySelectorAll('[data-restart-hosts] li')].map((row) => row.textContent)
+  expect(rows()).toEqual(['My App2 running', 'Ultimatethis window'])
+  expect(await act('Restart all', 'press')).toMatchObject({ ok: false })
+  expect(harness.actions).toEqual([])
+
+  approved = true
+  expect(await act('Restart all', 'press')).toMatchObject({ ok: true })
+  await advance(50)
+  const first = {
+    name: 'restart',
+    args: { url: 'http://127.0.0.1:4750', hard: true },
+    source: 'agent',
+  }
+  expect(harness.actions).toEqual([first])
+  expect(rows()).toEqual(['My Appfailed', 'Ultimatethis windownot restarted'])
+  expect(document.querySelector('[role="alert"]')!.textContent).toContain('my-app did not start')
+
+  harness.fail.clear()
+  harness.actions.length = 0
+  expect(await act('Close', 'press')).toMatchObject({ ok: true })
+  await advance(300)
+  document.querySelector<HTMLButtonElement>('button')!.click()
+  await advance(100)
+  const restart = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent === 'Restart all',
+  )!
+  restart.click()
+  await advance(50)
+  expect(harness.actions).toEqual([
+    { ...first, source: 'person' },
+    { name: 'restart', args: { url: 'http://127.0.0.1:4747', hard: true }, source: 'person' },
+  ])
+  expect(rows()).toEqual(['My Apprestarted', 'Ultimatethis windowrestarting…'])
 })

@@ -13,6 +13,7 @@ import { temp } from '../../../test/helpers.ts'
 import { InstanceDriver } from '../api.ts'
 import type { InstanceDriverService, InstanceStartOptions } from '../api.ts'
 import { detachedDriver, supervisorEnv } from '../driver.ts'
+import { loginEnv } from '../login-env.ts'
 import { actions } from '../server.ts'
 
 vi.mock('node:fs/promises', async (original) => {
@@ -125,7 +126,7 @@ it('does not pass the parent supervisor environment on to a detached child', () 
     'NODE_ENV',
   ]
   for (const name of reserved) vi.stubEnv(name, 'inherited')
-  const env = supervisorEnv({ ULTIMATE_HOME: '/wrong-home', CUSTOM: 'kept' })
+  const env = supervisorEnv({ ...process.env, ULTIMATE_HOME: '/wrong-home', CUSTOM: 'kept' })
   expect(Object.keys(env)).not.toEqual(expect.arrayContaining(reserved))
   for (const name of reserved) expect(env).not.toHaveProperty(name)
   expect(env.CUSTOM).toBe('kept')
@@ -279,6 +280,37 @@ it('signals only a supervisor matching the held lock, not a stale or unrelated P
   db.exec('BEGIN EXCLUSIVE')
   expect(await actions.stop({ url }, ctx)).toEqual({ stopped: true, name: sibling.name })
   expect(kill).toHaveBeenCalledWith(process.pid, 'SIGTERM')
+})
+
+it('hard-restarts on the port the instance has now, and stops nothing when the login shell cannot be read', async () => {
+  const root = await folder('my-app')
+  projects = [project(root, { running: { pid: process.pid, url } })]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof globalThis.fetch>(async () => systemEvent(root)),
+  )
+  const shell = vi.spyOn(commands, 'exec').mockRejectedValue(new Error('SECRET=value'))
+  const refused = await actions.restart({ url, hard: true }, ctx).catch(String)
+  expect(refused).toContain('nothing was stopped')
+  expect(refused).not.toContain('SECRET')
+  expect(managedStop).not.toHaveBeenCalled()
+
+  const marker = '\0ultimate-env\0'
+  shell.mockResolvedValue({ stdout: `${marker}FRESH=1\0PATH=/bin\0${marker}`, stderr: '' })
+  await actions.restart({ url, hard: true }, ctx)
+  expect(managedStop).toHaveBeenCalledOnce()
+  expect(managedStart.mock.calls[0][0]).toMatchObject({ port, env: { FRESH: '1' } })
+})
+
+it('reads a login environment without what only the old process has, except PATH entries and Ultimate settings', async () => {
+  vi.stubEnv('REMOVED_API_KEY', 'stale')
+  vi.stubEnv('ULTIMATE_BASH_TIMEOUT', '5')
+  vi.stubEnv('HOME', userHome)
+  vi.stubEnv('PATH', `/only/in/old:${process.env.PATH}`)
+  const env = await loginEnv('/bin/sh')
+  expect(env).not.toHaveProperty('REMOVED_API_KEY')
+  expect(env.ULTIMATE_BASH_TIMEOUT).toBe('5')
+  expect(env.PATH.split(':')).toContain('/only/in/old')
 })
 
 it('gates forwarded calls on the destination and rewrites a configured remote launch URL', async () => {

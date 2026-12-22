@@ -4,6 +4,7 @@ import { constants, existsSync } from 'node:fs'
 import { mkdir, open, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import {
   ignoring,
@@ -17,7 +18,12 @@ import { alive, readOwner } from '../../lib/lock.ts'
 import { identify } from '../../lib/process-identity.ts'
 import { projectHome } from '../../lib/project-paths.ts'
 import { pace } from '../../lib/timers.shared.ts'
-import type { InstanceDriverService, InstanceStartOptions, InstanceStopOptions } from './api.ts'
+import type {
+  InstanceDriverService,
+  InstanceRestartOptions,
+  InstanceStartOptions,
+  InstanceStopOptions,
+} from './api.ts'
 
 const isolatedEnv = [
   'ULTIMATE_HOME',
@@ -31,8 +37,8 @@ const isolatedEnv = [
   'NODE_ENV',
 ]
 
-export function supervisorEnv(extra?: Record<string, string>) {
-  const env = { ...process.env, ...extra }
+export function supervisorEnv(source: NodeJS.ProcessEnv) {
+  const env = { ...source }
   for (const key of isolatedEnv) delete env[key]
   return env
 }
@@ -125,15 +131,18 @@ export function requireDetachedHome({ home, projectRoot, env }: InstanceStartOpt
     )
 }
 
+const openLog = (path: string) =>
+  open(
+    path,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
+    0o600,
+  )
+
 async function startDetached(options: InstanceStartOptions) {
   requireDetachedHome(options)
   const { projectRoot, ultimateRoot, home, port, env } = options
   await mkdir(home, { recursive: true })
-  const errorFile = await open(
-    join(home, 'launch.err'),
-    constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
-    0o600,
-  )
+  const errorFile = await openLog(join(home, 'launch.err'))
   let pid: number
   try {
     const child = spawn(
@@ -146,7 +155,7 @@ async function startDetached(options: InstanceStartOptions) {
       ],
       {
         cwd: projectRoot,
-        env: supervisorEnv(env),
+        env: supervisorEnv({ ...process.env, ...env }),
         detached: true,
         stdio: ['ignore', 'ignore', errorFile.fd],
       },
@@ -229,8 +238,37 @@ async function stopDetached({ home, projectRoot, pid }: InstanceStopOptions) {
   }
 }
 
+async function restartDetached({ env, ...options }: InstanceRestartOptions) {
+  requireDetachedHome(options)
+  const errorPath = join(options.home, 'restart.err')
+  const errorFile = await openLog(errorPath)
+  try {
+    const helper = spawn(
+      process.execPath,
+      [fileURLToPath(new URL('./replace.ts', import.meta.url)), JSON.stringify(options)],
+      {
+        cwd: options.projectRoot,
+        env: supervisorEnv(env ?? process.env),
+        detached: true,
+        stdio: ['ignore', 'ignore', errorFile.fd],
+      },
+    )
+    const exited = once(helper, 'exit')
+    await once(helper, 'spawn')
+    helper.unref()
+    const [code] = await exited
+    if (code !== 0)
+      throw new Error(
+        (await readFile(errorPath, 'utf8')).trim() || `Restart failed; see ${errorPath}`,
+      )
+  } finally {
+    await errorFile.close()
+  }
+}
+
 export const detachedDriver: InstanceDriverService = {
   name: 'detached',
   start: startDetached,
   stop: stopDetached,
+  restart: restartDetached,
 }

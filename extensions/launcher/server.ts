@@ -17,6 +17,7 @@ import type { ProjectInfo } from '../../server/project.ts'
 import { TailscaleApi } from '../tailscale/api.ts'
 import { InstanceDriver } from './api.ts'
 import { detachedDriver, requireDetachedHome, waitReady } from './driver.ts'
+import { loginEnv } from './login-env.ts'
 import {
   ConfigAction,
   RestartAction,
@@ -552,20 +553,30 @@ export const actions = {
       return { restarted: true, mode: 'core' as const, name }
     }
     const driver = driverFor(host)
-    const options = { ...optionsFor(host, root, home), ...running }
-    if (current) {
-      if (!driver.restart)
-        throw new Error(
-          'Cannot hard-restart this instance from itself without a driver that supports restart; use a core restart or restart from another instance',
-        )
+    if (current && !driver.restart)
+      throw new Error(
+        'Cannot hard-restart this instance from itself without a driver that supports restart; use a core restart or restart from another instance',
+      )
+    if (driver === detachedDriver) requireDetachedHome(optionsFor(host, root, home))
+    const options = {
+      ...optionsFor(host, root, home),
+      ...running,
+      port: Number(new URL(running!.url).port),
+      env: await loginEnv(),
+    }
+    if (current)
       afterResponse(
         'the process manager replaces the supervisor after acknowledging the request',
-        () => driver.restart!(options),
+        () =>
+          driver.restart!(options).catch((error: unknown) =>
+            host.notice(
+              `Restarting ${name} failed: ${error instanceof Error ? error.message : String(error)}`,
+            ),
+          ),
       )
-    } else {
+    else {
       if (driver.restart) await driver.restart(options)
       else {
-        if (driver === detachedDriver) requireDetachedHome(options)
         await driver.stop(options)
         await driver.start(options)
       }
